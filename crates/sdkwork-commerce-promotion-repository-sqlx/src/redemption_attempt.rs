@@ -362,6 +362,16 @@ pub(crate) async fn record_redemption_failure_attempt(
 mod tests {
     use super::*;
 
+    /// Source text with normalized line endings.
+    ///
+    /// Structural assertions locate method bodies with `"\n}\n"`. A checkout
+    /// configured with CRLF endings would never match that needle, so every
+    /// source scan normalizes first instead of silently degrading to "body is
+    /// the whole file".
+    fn normalized_source() -> String {
+        include_str!("redemption_attempt.rs").replace("\r\n", "\n")
+    }
+
     /// Table-driven classification: every rejection message the redemption path
     /// can raise maps to the documented failure code, and each documented code is
     /// reachable (no dead taxonomy entry).
@@ -510,7 +520,7 @@ mod tests {
 
     #[test]
     fn attempt_insert_writes_only_hash_suffix_and_mask_for_the_submitted_code() {
-        let source = include_str!("redemption_attempt.rs");
+        let source = normalized_source();
         // Exactly one insert path into the evidence table. The needle is
         // assembled at runtime so this assertion cannot match its own source.
         let insert_marker = ["INSERT INTO ", "promotion_code_redemption_attempt"].concat();
@@ -631,7 +641,7 @@ mod tests {
 
         // The recorder itself executes on the pool (auto-commit), never on a
         // transaction handle.
-        let recorder_source = include_str!("redemption_attempt.rs");
+        let recorder_source = normalized_source();
         let recorder_start = recorder_source
             .find("pub(crate) async fn record_redemption_failure_attempt")
             .expect("failure recorder definition");
@@ -647,7 +657,7 @@ mod tests {
 
     #[test]
     fn attempt_rows_bind_the_platform_organization_sentinel_instead_of_null() {
-        let source = include_str!("redemption_attempt.rs");
+        let source = normalized_source();
         // `organization_id` is TEXT NOT NULL DEFAULT '0'; an explicit SQL NULL
         // does not fall back to the default, it aborts the insert.
         let record_start = source
