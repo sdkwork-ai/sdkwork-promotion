@@ -128,7 +128,18 @@ pub const BUDGET_RELEASE_EXPIRED_AUDIT_ACTION: &str = "budget.release_expired";
 /// targets one `promotion_discount_application` row.
 pub const DISCOUNT_APPLICATION_AUDIT_AGGREGATE_TYPE: &str = "promotion_discount_application";
 
+// ---------------------------------------------------------------------------
+// Order coupon-redemption reversal vocabulary.
+//
+// The order refund workflow reverses the coupon-code redemption an order
+// consumed. Promotion owns the evidence row for that reversal: the wallet
+// coupon is restored (or retired) and one append-only coupon-ledger entry is
+// written back, in the same transaction as the audit row below.
+// ---------------------------------------------------------------------------
 
+/// `promotion_audit_event.action`: one order's coupon-code redemption was
+/// reversed. The aggregate is the `promotion_user_coupon` the redemption wrote.
+pub const CODE_REDEMPTION_REVERSAL_AUDIT_ACTION: &str = "coupon_redemptions.reverse";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PromotionAdminListQuery {

@@ -321,6 +321,29 @@ pub struct PromotionOrderCouponBenefit {
     pub replayed: bool,
 }
 
+/// Outcome of reversing one order's coupon-code redemption.
+///
+/// `restored_status` / `restored_quantity` describe what the wallet coupon and
+/// the coupon ledger were returned to: a coupon claimed before the order keeps
+/// its consumed stock (`claimed`, quantity `0`), while a code-only redemption
+/// voids the wallet row the redemption issued and returns the one stock/code
+/// slot it consumed (`voided`, quantity `1`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PromotionCodeRedemptionReversalOutcome {
+    pub order_id: String,
+    pub user_coupon_id: String,
+    pub coupon_code: String,
+    pub restored_status: String,
+    pub restored_quantity: i64,
+    /// Benefit snapshot exactly as the redemption attempt recorded it. Promotion
+    /// did not move the asset account on the order path, so these values are
+    /// evidence the order refund workflow uses to reverse its own asset grant.
+    pub benefit_kind: Option<String>,
+    pub granted_amount: Option<String>,
+    pub currency_code: Option<String>,
+    pub replayed: bool,
+}
+
 impl PromotionSubscriptionPeriod {
     pub fn parse(value: &str) -> Result<Self, CommerceServiceError> {
         match value.trim().to_ascii_lowercase().as_str() {

@@ -99,7 +99,7 @@ pub(crate) fn organization_binding(value: Option<&str>) -> &str {
 
 #[derive(Debug, Clone)]
 pub struct PostgresCommercePromotionStore {
-    pool: PgPool,
+    pub(crate) pool: PgPool,
 }
 
 #[derive(Debug, Clone)]
@@ -5205,11 +5205,11 @@ fn redeem_request_hash(command: &PromotionCodeRedemptionCommand) -> String {
     ])
 }
 
-fn optional_string_cell(row: &sqlx::postgres::PgRow, column: &str) -> Option<String> {
+pub(crate) fn optional_string_cell(row: &sqlx::postgres::PgRow, column: &str) -> Option<String> {
     row.try_get::<Option<String>, _>(column).ok().flatten()
 }
 
-fn string_cell(row: &sqlx::postgres::PgRow, column: &str) -> String {
+pub(crate) fn string_cell(row: &sqlx::postgres::PgRow, column: &str) -> String {
     optional_string_cell(row, column).unwrap_or_default()
 }
 
@@ -5234,7 +5234,7 @@ fn missing_billing_status_error(source: &str) -> CommerceServiceError {
     CommerceServiceError::storage(message)
 }
 
-fn integer_cell(row: &sqlx::postgres::PgRow, column: &str) -> i64 {
+pub(crate) fn integer_cell(row: &sqlx::postgres::PgRow, column: &str) -> i64 {
     row.try_get::<i64, _>(column)
         .or_else(|_| row.try_get::<i32, _>(column).map(i64::from))
         .unwrap_or(0)
@@ -5250,11 +5250,11 @@ fn optional_integer_cell(row: &sqlx::postgres::PgRow, column: &str) -> Option<i6
         .flatten()
 }
 
-fn store_error(context: &str, error: sqlx::Error) -> CommerceServiceError {
+pub(crate) fn store_error(context: &str, error: sqlx::Error) -> CommerceServiceError {
     CommerceServiceError::storage(format!("{context}: {error}"))
 }
 
-fn current_timestamp_string() -> String {
+pub(crate) fn current_timestamp_string() -> String {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
@@ -5269,12 +5269,12 @@ const IDEMPOTENCY_LOCK_TTL_SECONDS: i64 = 60;
 const IDEMPOTENCY_RECORD_TTL_SECONDS: i64 = 86_400;
 
 /// 基于当前时间戳计算锁过期时间字符串。
-fn lock_expiry_timestamp(now: &str) -> String {
+pub(crate) fn lock_expiry_timestamp(now: &str) -> String {
     timestamp_after_seconds(now, IDEMPOTENCY_LOCK_TTL_SECONDS)
 }
 
 /// 基于当前时间戳计算记录过期时间字符串。
-fn record_expiry_timestamp(now: &str) -> String {
+pub(crate) fn record_expiry_timestamp(now: &str) -> String {
     timestamp_after_seconds(now, IDEMPOTENCY_RECORD_TTL_SECONDS)
 }
 

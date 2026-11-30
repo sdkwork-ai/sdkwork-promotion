@@ -7,6 +7,7 @@ pub fn promotion_service_contract() -> CommerceServiceContract {
         vec![
             "promotions.userCoupons.claims.create",
             "promotions.codes.redemptions.create",
+            "promotions.codeRedemptions.reversals.create",
             "promotions.discountApplications.create",
             "promotions.discountApplications.reversals.create",
         ],

@@ -1402,3 +1402,42 @@ ALTER TABLE promotion_audit_event ADD CONSTRAINT chk_pae_action
                     'budget.release_expired','codes.reissue','coupons.reveal'));
 
 COMMIT;
+
+-- folded migration: migrations/postgres/0011_coupon_redemption_reversal.up.sql
+-- sdkwork:migration
+-- id: 0011_coupon_redemption_reversal
+-- engine: postgres
+-- module: promotion
+-- purpose: evidence for reversing the coupon-code redemption one order consumed
+--   1. `chk_pae_action` gains `coupon_redemptions.reverse`: the order refund
+--      workflow reversed one redemption. The evidence row targets the wallet
+--      coupon (`aggregate_type = 'promotion_user_coupon'`) and records the
+--      restored state, the reverted benefit snapshot, the order, and the reason
+--      in `detail_json`.
+--   2. `idx_pca_order` answers the reversal's order lookup
+--      (`tenant_id, order_id, occurred_at DESC`); the redemption attempt row is
+--      the authoritative order -> wallet-coupon link.
+--   The constraint is dropped before it is re-added, so re-running is safe. No
+--   table is added, so the contract registries need no change.
+-- reversible: false
+-- rollback: forward-fix (removing `coupon_redemptions.reverse` from the CHECK
+--   would make every already-recorded reversal row violate the constraint)
+-- transactional: true
+-- lock: lightweight
+-- lock_timeout: 5s
+-- statement_timeout: 30s
+
+BEGIN;
+
+CREATE INDEX IF NOT EXISTS idx_pca_order
+  ON promotion_code_redemption_attempt (tenant_id, order_id, occurred_at DESC);
+
+ALTER TABLE promotion_audit_event DROP CONSTRAINT IF EXISTS chk_pae_action;
+ALTER TABLE promotion_audit_event ADD CONSTRAINT chk_pae_action
+  CHECK (action IN ('codes.reveal','codes.export','codes.disable','codes.batch_disable',
+                    'user_coupons.void','user_coupons.extend','lifecycle.expire',
+                    'discount_applications.settle','discount_applications.release',
+                    'budget.release_expired','codes.reissue','coupons.reveal',
+                    'coupon_redemptions.reverse'));
+
+COMMIT;

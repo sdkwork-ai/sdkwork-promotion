@@ -1,5 +1,6 @@
 mod code_identity;
 mod coupon_benefit;
+mod coupon_redemption_reversal;
 pub mod discount_amount;
 pub mod postgres_exchange;
 pub mod postgres_promotion;

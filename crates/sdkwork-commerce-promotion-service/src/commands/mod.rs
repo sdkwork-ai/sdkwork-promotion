@@ -164,6 +164,67 @@ impl PromotionCodeRedemptionCommand {
     }
 }
 
+/// Reverses the coupon-code redemption one order consumed.
+///
+/// `order_id` is the identity `redeem_promotion_code_for_order` persists on the
+/// wallet coupon row (`request_no`) and on the redemption attempt (`order_id`),
+/// so it is the one key the order refund workflow already owns. `user_coupon_id`
+/// optionally pins the wallet coupon when the caller already knows it; when it
+/// is absent the order link locates the coupon.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReversePromotionCodeRedemptionForOrderCommand {
+    pub idempotency_key: String,
+    pub order_id: String,
+    pub organization_id: Option<String>,
+    pub owner_user_id: String,
+    pub reason: Option<String>,
+    pub request_no: String,
+    pub tenant_id: String,
+    /// Wallet coupon the redemption wrote. Optional: the order link is
+    /// authoritative and the value only narrows/verifies it.
+    pub user_coupon_id: Option<String>,
+}
+
+impl ReversePromotionCodeRedemptionForOrderCommand {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        owner_user_id: &str,
+        order_id: &str,
+        user_coupon_id: Option<&str>,
+        request_no: &str,
+        idempotency_key: &str,
+        reason: Option<&str>,
+    ) -> Result<Self, sdkwork_contract_service::CommerceServiceError> {
+        crate::validation::require_non_empty("tenant_id", tenant_id)?;
+        crate::validation::require_non_empty("owner_user_id", owner_user_id)?;
+        crate::validation::require_non_empty("order_id", order_id)?;
+        crate::validation::require_non_empty("request_no", request_no)?;
+        crate::validation::require_non_empty("idempotency_key", idempotency_key)?;
+
+        Ok(Self {
+            idempotency_key: idempotency_key.trim().to_string(),
+            order_id: order_id.trim().to_string(),
+            organization_id: organization_id
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string),
+            owner_user_id: owner_user_id.trim().to_string(),
+            reason: reason
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string),
+            request_no: request_no.trim().to_string(),
+            tenant_id: tenant_id.trim().to_string(),
+            user_coupon_id: user_coupon_id
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string),
+        })
+    }
+}
+
 /// 开通会员卡（订阅权益券兑现时创建独立会员卡载体）。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GrantMemberCardCommand {
@@ -412,5 +473,59 @@ mod tests {
             "idem-1",
         )
         .is_ok());
+    }
+
+    #[test]
+    fn reverse_code_redemption_command_requires_the_order_identity() {
+        let command = ReversePromotionCodeRedemptionForOrderCommand::new(
+            "tenant-1",
+            Some("org-1"),
+            "user-1",
+            "order-1",
+            Some("coupon-1"),
+            "refund-request-1",
+            "idem-reverse-1",
+            Some("order refunded"),
+        )
+        .expect("reversal command");
+        assert_eq!(command.order_id, "order-1");
+        assert_eq!(command.user_coupon_id.as_deref(), Some("coupon-1"));
+        assert_eq!(command.reason.as_deref(), Some("order refunded"));
+
+        // The order link may locate the wallet coupon, so the coupon id is
+        // optional and a blank value is absent, never an identity.
+        let located = ReversePromotionCodeRedemptionForOrderCommand::new(
+            "tenant-1",
+            None,
+            "user-1",
+            "order-1",
+            Some("  "),
+            "refund-request-1",
+            "idem-reverse-1",
+            None,
+        )
+        .expect("reversal command located by order");
+        assert_eq!(located.user_coupon_id, None);
+        assert_eq!(located.organization_id, None);
+        assert_eq!(located.reason, None);
+
+        // A reversal cannot exist without the order or its idempotency key.
+        for (order_id, request_no, idempotency_key) in [
+            ("", "refund-request-1", "idem-reverse-1"),
+            ("order-1", "", "idem-reverse-1"),
+            ("order-1", "refund-request-1", ""),
+        ] {
+            assert!(ReversePromotionCodeRedemptionForOrderCommand::new(
+                "tenant-1",
+                None,
+                "user-1",
+                order_id,
+                None,
+                request_no,
+                idempotency_key,
+                None,
+            )
+            .is_err());
+        }
     }
 }
