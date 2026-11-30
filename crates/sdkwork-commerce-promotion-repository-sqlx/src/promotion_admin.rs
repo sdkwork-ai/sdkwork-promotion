@@ -1082,6 +1082,17 @@ mod tests {
         // Existing paging and scoping behaviour is unchanged.
         assert!(POSTGRES_CODE_LIST_SQL.contains("pc.organization_id = $2"));
         assert!(POSTGRES_CODE_LIST_SQL.contains("LIMIT $6 OFFSET $7"));
+
+        // The mapper must decode both derived columns; a silently missing field
+        // would surface as an empty usage column in the admin console.
+        let source = include_str!("promotion_admin.rs");
+        let start = source.find("async fn list_codes(").expect("list_codes");
+        let rest = &source[start..];
+        let body = &rest[..rest
+            .find("\nasync fn list_distribution_tasks")
+            .unwrap_or(rest.len())];
+        assert!(body.contains("usage_status: row.string(\"usage_status\")?"));
+        assert!(body.contains("used_at: row.optional_string(\"used_at\")?"));
     }
 
     #[test]
