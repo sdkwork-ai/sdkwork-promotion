@@ -1844,6 +1844,69 @@
         ]
       }
     },
+    "/backend/v3/api/promotions/user_coupons/{userCouponId}/reveals": {
+      "post": {
+        "operationId": "userCoupons.reveals.create",
+        "summary": "Reveal one wallet coupon's code (audited)",
+        "description": "Returns the redeemable value of one wallet coupon (`promotion_user_coupon.coupon_code`, the code the customer holds) and records a `promotion_audit_event` row (`action = coupons.reveal`, `aggregate_type = promotion_user_coupon`) in the same transaction as the read. The audit row is written first: if that write fails the operation fails and no code is returned. A realtime coupon has no `promotion_code` row behind it, so `codes.reveals.create` cannot serve it; this operation is its evidence-equivalent. The actor is the IAM-authenticated operator; no request field can select it. The operation takes no request body.",
+        "tags": [
+          "promotions"
+        ],
+        "x-sdkwork-owner": "sdkwork-promotion",
+        "x-sdkwork-api-authority": "sdkwork-promotion-backend-api",
+        "x-sdkwork-api-surface": "backend-api",
+        "x-sdkwork-permission": "commerce.marketing.manage",
+        "parameters": [
+          {
+            "name": "userCouponId",
+            "in": "path",
+            "required": true,
+            "description": "Wallet coupon id (`promotion_user_coupon.id`, TEXT).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Audited code reveal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromotionCodeRevealEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem detail",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem detail",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ]
+      }
+    },
     "/backend/v3/api/promotions/discount_applications/{applicationId}/settlements": {
       "post": {
         "operationId": "discountApplications.settlements.create",

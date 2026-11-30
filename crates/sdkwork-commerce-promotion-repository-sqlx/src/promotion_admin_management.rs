@@ -16,7 +16,7 @@ use sdkwork_commerce_promotion_service::{
     CODE_REVEAL_AUDIT_ACTION, DISCOUNT_APPLICATION_AUDIT_AGGREGATE_TYPE,
     DISCOUNT_APPLICATION_RELEASE_AUDIT_ACTION, DISCOUNT_APPLICATION_SETTLE_AUDIT_ACTION,
     USER_COUPON_AUDIT_AGGREGATE_TYPE, USER_COUPON_EXTEND_AUDIT_ACTION,
-    USER_COUPON_VOID_AUDIT_ACTION,
+    USER_COUPON_REVEAL_AUDIT_ACTION, USER_COUPON_VOID_AUDIT_ACTION,
 };
 use sdkwork_contract_service::CommerceServiceError;
 use sdkwork_utils_rust::uuid;
@@ -2412,6 +2412,62 @@ pub(crate) async fn reveal_code(
     tx.commit()
         .await
         .map_err(|error| storage("commit code reveal", error))?;
+    Ok(item)
+}
+
+/// Reveals one wallet coupon's redeemable code together with its audit evidence.
+///
+/// Same evidence contract as [`reveal_code`]: the `coupons.reveal` row is
+/// written first, the coupon is read scoped by tenant/organization, and both
+/// commit in one transaction. `None` means the coupon is not in the operator's
+/// scope (404); the evidence row is still committed with `subject_count = 0`.
+pub(crate) async fn reveal_user_coupon_code(
+    pool: &AdminPool,
+    scope: &PromotionAdminScope,
+    user_coupon_id: String,
+    trace_id: &str,
+) -> Result<Option<PromotionCodeRevealItem>, CommerceServiceError> {
+    let mut tx = begin_admin_transaction(pool, "begin coupon code reveal").await?;
+    let audit_id = insert_audit_event(
+        &mut tx,
+        scope,
+        USER_COUPON_REVEAL_AUDIT_ACTION,
+        USER_COUPON_AUDIT_AGGREGATE_TYPE,
+        user_coupon_id.as_str(),
+        None,
+        trace_id,
+    )
+    .await?;
+    // The wallet coupon's own `coupon_code` is the redeemable value: it is what
+    // the customer holds and what `apply`/`redeem` match on. Reading it through
+    // the row's tenant/organization scope keeps a coupon outside the operator
+    // scope indistinguishable from a missing one (404 -> `None`).
+    let row = sqlx::query(
+        "SELECT coupon_no, coupon_code FROM promotion_user_coupon WHERE id=$1 AND tenant_id=$2 AND organization_id=$3",
+    )
+    .bind(user_coupon_id.as_str())
+    .bind(scope.tenant_id.to_string())
+    .bind(scope.organization_id.to_string())
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|error| storage("reveal promotion user coupon code", error))?;
+    let item = match row {
+        Some(row) => Some(PromotionCodeRevealItem {
+            code_no: row
+                .try_get("coupon_no")
+                .map_err(|error| decode("coupon_no", error))?,
+            code: row
+                .try_get("coupon_code")
+                .map_err(|error| decode("coupon_code", error))?,
+        }),
+        None => None,
+    };
+    if item.is_some() {
+        update_audit_subject_count(&mut tx, &audit_id, scope, 1).await?;
+    }
+    tx.commit()
+        .await
+        .map_err(|error| storage("commit coupon code reveal", error))?;
     Ok(item)
 }
 

@@ -322,6 +322,21 @@ impl PromotionAdminRepositoryPort for RecordingPromotionAdminRepository {
         Box::pin(async move { Ok(item) })
     }
 
+    fn reveal_user_coupon_code<'a>(
+        &'a self,
+        scope: &'a PromotionAdminScope,
+        user_coupon_id: String,
+        trace_id: String,
+    ) -> PromotionAdminFuture<'a, Option<PromotionCodeRevealItem>> {
+        self.scopes.lock().expect("scopes").push(scope.clone());
+        self.reveals
+            .lock()
+            .expect("reveals")
+            .push((user_coupon_id, trace_id));
+        let item = self.reveal.lock().expect("reveal").clone();
+        Box::pin(async move { Ok(item) })
+    }
+
     fn export_code_batch<'a>(
         &'a self,
         scope: &'a PromotionAdminScope,

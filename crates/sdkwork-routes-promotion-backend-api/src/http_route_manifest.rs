@@ -109,6 +109,14 @@ const HTTP_ROUTES: &[HttpRoute] = &[
         "/backend/v3/api/promotions/code_batches/{batchId}/code_exports",
         "codeBatches.codeExports.create",
     ),
+    // A claimed wallet coupon keeps its own `coupon_code` (a realtime coupon has
+    // no `promotion_code` row behind it), so its audited reveal is a third
+    // manage-gated operation with the same evidence contract (`coupons.reveal`).
+    manage(
+        HttpMethod::Post,
+        "/backend/v3/api/promotions/user_coupons/{userCouponId}/reveals",
+        "userCoupons.reveals.create",
+    ),
     // Stop-loss: audited mutations that disable leaked codes, void a wallet
     // coupon, or extend one. Every one is manage-gated and takes its actor from
     // IAM, never from the body.

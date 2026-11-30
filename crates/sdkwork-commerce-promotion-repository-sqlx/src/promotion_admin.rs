@@ -592,6 +592,23 @@ macro_rules! impl_admin_repository {
                 })
             }
 
+            fn reveal_user_coupon_code<'a>(
+                &'a self,
+                scope: &'a PromotionAdminScope,
+                user_coupon_id: String,
+                trace_id: String,
+            ) -> PromotionAdminFuture<'a, Option<PromotionCodeRevealItem>> {
+                Box::pin(async move {
+                    crate::promotion_admin_management::reveal_user_coupon_code(
+                        &AdminPool::$variant(self.pool.clone()),
+                        scope,
+                        user_coupon_id,
+                        trace_id.as_str(),
+                    )
+                    .await
+                })
+            }
+
             fn export_code_batch<'a>(
                 &'a self,
                 scope: &'a PromotionAdminScope,

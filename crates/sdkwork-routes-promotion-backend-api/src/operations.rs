@@ -1184,6 +1184,10 @@ pub fn build_backend_promotion_router(service: Arc<PromotionAdminService>) -> Ro
             post(create_user_coupon_extension),
         )
         .route(
+            "/backend/v3/api/promotions/user_coupons/{userCouponId}/reveals",
+            post(create_user_coupon_code_reveal),
+        )
+        .route(
             "/backend/v3/api/promotions/distribution_tasks",
             get(list_distributions).post(create_distribution),
         )
@@ -1694,6 +1698,33 @@ async fn create_user_coupon_extension(
     }
 }
 
+/// Audited reveal of one wallet coupon's redeemable code.
+///
+/// A claimed coupon keeps its own `coupon_code`, which the pool-code reveal
+/// cannot serve (a realtime coupon has no `promotion_code` row). Same evidence
+/// contract as [`create_code_reveal`]: the repository writes the
+/// `coupons.reveal` audit row in the same transaction as the read and fails
+/// closed when that write fails, so the full code never leaves without evidence.
+async fn create_user_coupon_code_reveal(
+    State(s): State<PromotionAdminState>,
+    Extension(i): Extension<IamAppContext>,
+    Extension(c): Extension<WebRequestContext>,
+    Path(user_coupon_id): Path<String>,
+) -> Response {
+    let scope = response_try!(manage_scope(&c, i));
+    let user_coupon_id = response_try!(parse_id(Some(&c), &user_coupon_id, "userCouponId"));
+    let trace_id = request_trace_id(&c);
+    match s
+        .service
+        .reveal_user_coupon_code(&scope, user_coupon_id, &trace_id)
+        .await
+    {
+        Ok(Some(v)) => success_created(Some(&c), CodeRevealResponse::from(v)),
+        Ok(None) => not_found(Some(&c), "promotion user coupon not found"),
+        Err(e) => service_error(Some(&c), "reveal promotion user coupon code", e),
+    }
+}
+
 async fn list_distributions(
     State(s): State<PromotionAdminState>,
     Extension(i): Extension<IamAppContext>,
@@ -2195,6 +2226,10 @@ mod tests {
                 "/backend/v3/api/promotions/code_batches/{batchId}/code_exports",
                 "codeBatches.codeExports.create",
             ),
+            (
+                "/backend/v3/api/promotions/user_coupons/{userCouponId}/reveals",
+                "userCoupons.reveals.create",
+            ),
         ] {
             assert!(manifest.contains(path), "manifest must declare {path}");
             let at = manifest
@@ -2224,6 +2259,11 @@ mod tests {
                 "async fn create_code_export",
                 "/// Trace id of the current request",
                 "export_code_batch",
+            ),
+            (
+                "async fn create_user_coupon_code_reveal",
+                "\nasync fn list_distributions(",
+                "reveal_user_coupon_code",
             ),
         ] {
             let start = source.find(marker).expect("handler");
@@ -2259,6 +2299,9 @@ mod tests {
         assert!(router.contains("\"/backend/v3/api/promotions/codes/{codeId}/reveals\""));
         assert!(
             router.contains("\"/backend/v3/api/promotions/code_batches/{batchId}/code_exports\"")
+        );
+        assert!(
+            router.contains("\"/backend/v3/api/promotions/user_coupons/{userCouponId}/reveals\"")
         );
     }
 
@@ -2300,8 +2343,15 @@ mod tests {
                 "/backend/v3/api/promotions/user_coupons/{userCouponId}/extensions",
                 "userCoupons.extensions.create",
                 "async fn create_user_coupon_extension",
-                "\nfn campaign_input(",
+                "/// Audited reveal of one wallet coupon's redeemable code.",
                 "extend_user_coupon(",
+            ),
+            (
+                "/backend/v3/api/promotions/user_coupons/{userCouponId}/reveals",
+                "userCoupons.reveals.create",
+                "async fn create_user_coupon_code_reveal",
+                "\nasync fn list_distributions(",
+                "reveal_user_coupon_code(",
             ),
         ] {
             assert!(manifest.contains(path), "manifest must declare {path}");

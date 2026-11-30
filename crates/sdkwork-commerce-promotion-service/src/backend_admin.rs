@@ -61,6 +61,14 @@ pub const CODE_REVEAL_AUDIT_ACTION: &str = "codes.reveal";
 pub const CODE_EXPORT_AUDIT_ACTION: &str = "codes.export";
 /// `promotion_audit_event.aggregate_type`: a reveal targets one promotion code.
 pub const CODE_AUDIT_AGGREGATE_TYPE: &str = "promotion_code";
+/// `promotion_audit_event.action`: one operator session revealed the redeemable
+/// code of one wallet coupon (`promotion_user_coupon.coupon_code`).
+///
+/// A claimed coupon has no `promotion_code` row behind it in realtime mode, so
+/// the pool-code reveal cannot serve it; this action is the coupon equivalent
+/// and follows the same evidence contract (row written before the read, same
+/// transaction, `subject_count` = codes served).
+pub const USER_COUPON_REVEAL_AUDIT_ACTION: &str = "coupons.reveal";
 /// `promotion_audit_event.aggregate_type`: an export targets one code batch.
 pub const CODE_BATCH_AUDIT_AGGREGATE_TYPE: &str = "promotion_code_batch";
 /// Hard cap on how many redeemable codes one export may return.
@@ -1030,6 +1038,16 @@ pub trait PromotionAdminRepositoryPort: Send + Sync {
         code_id: String,
         trace_id: String,
     ) -> PromotionAdminFuture<'a, Option<PromotionCodeRevealItem>>;
+    /// Reveals the redeemable code of one wallet coupon, provisioned by the same
+    /// audit-evidence contract as [`Self::reveal_code`] (action
+    /// [`USER_COUPON_REVEAL_AUDIT_ACTION`]). `None` means the coupon is not in
+    /// the operator's scope (404).
+    fn reveal_user_coupon_code<'a>(
+        &'a self,
+        scope: &'a PromotionAdminScope,
+        user_coupon_id: String,
+        trace_id: String,
+    ) -> PromotionAdminFuture<'a, Option<PromotionCodeRevealItem>>;
     /// Exports up to [`CODE_EXPORT_MAX_ROWS`] redeemable codes of one batch,
     /// provisioned by the same audit-evidence contract as [`Self::reveal_code`].
     /// `None` means the batch is not in the operator's scope (404).
@@ -1452,6 +1470,21 @@ impl PromotionAdminService {
         scope.actor_id()?;
         self.repository
             .reveal_code(scope, code_id, audit_trace_id(trace_id))
+            .await
+    }
+
+    /// Reveals the redeemable code of one wallet coupon for the authenticated
+    /// operator, recording `coupons.reveal` evidence in the same transaction.
+    pub async fn reveal_user_coupon_code(
+        &self,
+        scope: &PromotionAdminScope,
+        user_coupon_id: String,
+        trace_id: &str,
+    ) -> Result<Option<PromotionCodeRevealItem>, CommerceServiceError> {
+        positive_id("user_coupon_id", &user_coupon_id)?;
+        scope.actor_id()?;
+        self.repository
+            .reveal_user_coupon_code(scope, user_coupon_id, audit_trace_id(trace_id))
             .await
     }
 
@@ -2126,7 +2159,7 @@ mod tests {
         DISCOUNT_APPLICATION_SETTLE_AUDIT_ACTION, REDEMPTION_ATTEMPT_OUTCOME_FAILED,
         REDEMPTION_ATTEMPT_OUTCOME_SUCCEEDED, STOP_LOSS_REASON_MAX_CHARS,
         USER_COUPON_AUDIT_AGGREGATE_TYPE, USER_COUPON_EXTEND_AUDIT_ACTION,
-        USER_COUPON_VOID_AUDIT_ACTION,
+        USER_COUPON_REVEAL_AUDIT_ACTION, USER_COUPON_VOID_AUDIT_ACTION,
     };
 
     /// Minimal offer input whose monetary terms are the only thing under test.
@@ -2510,6 +2543,7 @@ mod tests {
         assert_eq!(CODE_BATCH_DISABLE_AUDIT_ACTION, "codes.batch_disable");
         assert_eq!(USER_COUPON_VOID_AUDIT_ACTION, "user_coupons.void");
         assert_eq!(USER_COUPON_EXTEND_AUDIT_ACTION, "user_coupons.extend");
+        assert_eq!(USER_COUPON_REVEAL_AUDIT_ACTION, "coupons.reveal");
         assert_eq!(
             DISCOUNT_APPLICATION_SETTLE_AUDIT_ACTION,
             "discount_applications.settle"
@@ -2535,6 +2569,7 @@ mod tests {
             CODE_BATCH_DISABLE_AUDIT_ACTION,
             USER_COUPON_VOID_AUDIT_ACTION,
             USER_COUPON_EXTEND_AUDIT_ACTION,
+            USER_COUPON_REVEAL_AUDIT_ACTION,
             DISCOUNT_APPLICATION_SETTLE_AUDIT_ACTION,
             DISCOUNT_APPLICATION_RELEASE_AUDIT_ACTION,
             BUDGET_RELEASE_EXPIRED_AUDIT_ACTION,

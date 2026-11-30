@@ -60,6 +60,20 @@ export class PromotionsCouponLedgerEntriesApi {
   }
 }
 
+export class PromotionsUserCouponsRevealsApi {
+  private client: HttpClient;
+
+  constructor(client: HttpClient) {
+    this.client = client;
+  }
+
+
+/** Reveal one wallet coupon's code (audited) */
+  async create(userCouponId: string, requestOptions?: ApiRequestOptions): Promise<PromotionCodeReveal> {
+    return this.client.request<PromotionCodeReveal>(backendApiPath(`/promotions/user_coupons/${serializePathParameter(userCouponId, { name: 'userCouponId', style: 'simple', explode: false })}/reveals`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, sdkworkUnwrapKind: 'item' });
+  }
+}
+
 export class PromotionsUserCouponsExtensionsApi {
   private client: HttpClient;
 
@@ -99,11 +113,13 @@ export class PromotionsUserCouponsApi {
   private client: HttpClient;
   public readonly voids: PromotionsUserCouponsVoidsApi;
   public readonly extensions: PromotionsUserCouponsExtensionsApi;
+  public readonly reveals: PromotionsUserCouponsRevealsApi;
 
   constructor(client: HttpClient) {
     this.client = client;
     this.voids = new PromotionsUserCouponsVoidsApi(client);
     this.extensions = new PromotionsUserCouponsExtensionsApi(client);
+    this.reveals = new PromotionsUserCouponsRevealsApi(client);
   }
 
 
