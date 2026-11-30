@@ -40,7 +40,55 @@ const POSTGRES_STOCK_LIST_SQL: &str = "SELECT s.id, s.offer_id, s.stock_no, s.st
 
 
 const POSTGRES_CODE_COUNT_SQL: &str = "SELECT COUNT(*) FROM promotion_code WHERE tenant_id = $1 AND organization_id = $2 AND ($3 = '%%' OR LOWER(promotion_code) LIKE $3 OR LOWER(code_no) LIKE $3) AND ($4 IS NULL OR status = $4) AND ($5 IS NULL OR code_batch_id = CAST($5 AS TEXT))";
-const POSTGRES_CODE_LIST_SQL: &str = "SELECT id, stock_id, offer_id, code_no, promotion_code, code_type, max_claims, claimed_quantity, starts_at AS starts_at, expires_at AS expires_at, status FROM promotion_code WHERE tenant_id = $1 AND organization_id = $2 AND ($3 = '%%' OR LOWER(promotion_code) LIKE $3 OR LOWER(code_no) LIKE $3) AND ($4 IS NULL OR status = $4) AND ($5 IS NULL OR code_batch_id = CAST($5 AS TEXT)) ORDER BY created_at DESC LIMIT $6 OFFSET $7";
+/// Code list read model.
+///
+/// `usage_status` / `used_at` are derived from the append-only redemption
+/// attempt ledger (`promotion_code_redemption_attempt`), whose
+/// `(tenant_id, code_id, occurred_at DESC)` index serves both correlated
+/// lookups. A code is `used` once any attempt succeeded, `claimed` while a
+/// claim consumed it without a successful redemption, and `unclaimed`
+/// otherwise. `used_at` is the most recent successful redemption because a
+/// multi-use code can be redeemed more than once.
+const POSTGRES_CODE_LIST_SQL: &str = r#"
+SELECT
+    pc.id,
+    pc.stock_id,
+    pc.offer_id,
+    pc.code_no,
+    pc.promotion_code,
+    pc.code_type,
+    pc.max_claims,
+    pc.claimed_quantity,
+    pc.starts_at AS starts_at,
+    pc.expires_at AS expires_at,
+    pc.status,
+    CASE
+        WHEN EXISTS (
+            SELECT 1
+            FROM promotion_code_redemption_attempt a
+            WHERE a.tenant_id = pc.tenant_id
+              AND a.code_id = pc.id
+              AND a.outcome = 'succeeded'
+        ) THEN 'used'
+        WHEN pc.claimed_quantity > 0 THEN 'claimed'
+        ELSE 'unclaimed'
+    END AS usage_status,
+    (
+        SELECT MAX(a.occurred_at)
+        FROM promotion_code_redemption_attempt a
+        WHERE a.tenant_id = pc.tenant_id
+          AND a.code_id = pc.id
+          AND a.outcome = 'succeeded'
+    ) AS used_at
+FROM promotion_code pc
+WHERE pc.tenant_id = $1
+  AND pc.organization_id = $2
+  AND ($3 = '%%' OR LOWER(pc.promotion_code) LIKE $3 OR LOWER(pc.code_no) LIKE $3)
+  AND ($4 IS NULL OR pc.status = $4)
+  AND ($5 IS NULL OR pc.code_batch_id = CAST($5 AS TEXT))
+ORDER BY pc.created_at DESC
+LIMIT $6 OFFSET $7
+"#;
 
 
 
@@ -800,6 +848,8 @@ async fn list_codes(
                 starts_at: row.optional_string("starts_at")?,
                 expires_at: row.optional_string("expires_at")?,
                 status: row.string("status")?,
+                usage_status: row.string("usage_status")?,
+                used_at: row.optional_string("used_at")?,
             })
         })
         .collect::<Result<Vec<_>, CommerceServiceError>>()?;
@@ -953,7 +1003,8 @@ fn decode_error(column: &str, error: sqlx::Error) -> CommerceServiceError {
 #[cfg(test)]
 mod tests {
     use super::{
-        POSTGRES_APPLICATION_COUNT_SQL, POSTGRES_APPLICATION_LIST_SQL, POSTGRES_STOCK_LIST_SQL,
+        POSTGRES_APPLICATION_COUNT_SQL, POSTGRES_APPLICATION_LIST_SQL, POSTGRES_CODE_LIST_SQL,
+        POSTGRES_STOCK_LIST_SQL,
     };
 
     #[test]
@@ -1009,6 +1060,28 @@ mod tests {
         assert_eq!(body.matches(".bind(&search)").count(), 2);
         // New filters are bound, never interpolated into the SQL text.
         assert!(!body.contains("format!(\"{}\", query.code_id"));
+    }
+
+    #[test]
+    fn code_list_derives_usage_from_the_attempt_ledger() {
+        // Usage is evidence-backed: the append-only redemption attempt ledger is
+        // the only table that records when a code was actually redeemed, and its
+        // `(tenant_id, code_id, occurred_at DESC)` index serves both lookups.
+        assert!(POSTGRES_CODE_LIST_SQL.contains("FROM promotion_code pc"));
+        assert!(POSTGRES_CODE_LIST_SQL.contains("a.tenant_id = pc.tenant_id"));
+        assert!(POSTGRES_CODE_LIST_SQL.contains("a.code_id = pc.id"));
+        assert!(POSTGRES_CODE_LIST_SQL.contains("a.outcome = 'succeeded'"));
+        assert!(POSTGRES_CODE_LIST_SQL.contains("MAX(a.occurred_at)"));
+        assert!(POSTGRES_CODE_LIST_SQL.contains("AS usage_status"));
+        assert!(POSTGRES_CODE_LIST_SQL.contains("AS used_at"));
+        // A claimed-but-never-redeemed code is still distinct from an unclaimed one.
+        assert!(POSTGRES_CODE_LIST_SQL.contains("WHEN pc.claimed_quantity > 0 THEN 'claimed'"));
+        assert!(POSTGRES_CODE_LIST_SQL.contains("ELSE 'unclaimed'"));
+        // Predicates stay on raw columns so the primary-key/tenant lookup stays indexed.
+        assert!(!POSTGRES_CODE_LIST_SQL.contains("LOWER(a.code_id)"));
+        // Existing paging and scoping behaviour is unchanged.
+        assert!(POSTGRES_CODE_LIST_SQL.contains("pc.organization_id = $2"));
+        assert!(POSTGRES_CODE_LIST_SQL.contains("LIMIT $6 OFFSET $7"));
     }
 
     #[test]

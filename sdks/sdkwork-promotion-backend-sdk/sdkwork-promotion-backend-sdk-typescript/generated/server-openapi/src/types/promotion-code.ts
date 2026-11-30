@@ -15,4 +15,8 @@ export interface PromotionCode {
   startsAt?: string | null;
   expiresAt?: string | null;
   status: 'active' | 'disabled';
+  /** Usage state of this code, derived from the redemption attempt ledger (`promotion_code_redemption_attempt`): `unclaimed` when no claim consumed it, `claimed` when it was claimed but never successfully redeemed, and `used` once at least one redemption attempt succeeded. Always present so the admin usage column and CSV export never conflate "not claimed" with a missing value. */
+  usageStatus: 'unclaimed' | 'claimed' | 'used';
+  /** Most recent successful redemption time (`promotion_code_redemption_attempt.occurred_at`) for this code; null while the code has never been used. A multi-use code reports its latest redemption. */
+  usedAt?: string | null;
 }

@@ -714,6 +714,12 @@ struct CodeResponse {
     starts_at: Option<String>,
     expires_at: Option<String>,
     status: String,
+    /// `unclaimed` | `claimed` | `used`, derived from the redemption attempt
+    /// ledger. Always present so a CSV export never leaves the usage column
+    /// blank for a code that simply has not been claimed yet.
+    usage_status: String,
+    /// Most recent successful redemption time; `null` before first use.
+    used_at: Option<String>,
 }
 impl From<PromotionCodeItem> for CodeResponse {
     fn from(v: PromotionCodeItem) -> Self {
@@ -735,6 +741,8 @@ impl From<PromotionCodeItem> for CodeResponse {
             starts_at: v.starts_at,
             expires_at: v.expires_at,
             status: v.status,
+            usage_status: v.usage_status,
+            used_at: v.used_at,
         }
     }
 }
@@ -2098,6 +2106,8 @@ mod tests {
             starts_at: None,
             expires_at: None,
             status: "active".to_owned(),
+            usage_status: "unclaimed".to_owned(),
+            used_at: None,
         }))
         .expect("code response");
 
@@ -2109,6 +2119,9 @@ mod tests {
         assert_eq!(payload["codeLast4"], "4E21");
         // The mask is never the full code.
         assert_ne!(payload["codeMasked"], payload["promotionCode"]);
+        // Usage is derived state: an unclaimed code is explicit, not `null`.
+        assert_eq!(payload["usageStatus"], "unclaimed");
+        assert!(payload["usedAt"].is_null());
     }
 
     #[test]

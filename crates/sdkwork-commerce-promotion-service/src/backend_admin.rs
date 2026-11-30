@@ -611,6 +611,14 @@ pub struct PromotionCodeItem {
     pub starts_at: Option<String>,
     pub expires_at: Option<String>,
     pub status: String,
+    /// Usage state of this code, derived from the redemption attempt ledger:
+    /// `unclaimed` (never claimed), `claimed` (claimed but never successfully
+    /// redeemed), or `used` (at least one successful redemption).
+    pub usage_status: String,
+    /// Most recent successful redemption time
+    /// (`promotion_code_redemption_attempt.occurred_at`). `None` while the code
+    /// has never been used. A multi-use code reports its latest redemption.
+    pub used_at: Option<String>,
 }
 
 /// One redeemable code returned by an audited reveal or export.

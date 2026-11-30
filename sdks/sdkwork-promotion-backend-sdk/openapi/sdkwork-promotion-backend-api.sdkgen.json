@@ -3054,7 +3054,8 @@
           "codeType",
           "maxClaims",
           "claimedQuantity",
-          "status"
+          "status",
+          "usageStatus"
         ],
         "properties": {
           "id": {
@@ -3113,6 +3114,22 @@
               "active",
               "disabled"
             ]
+          },
+          "usageStatus": {
+            "type": "string",
+            "enum": [
+              "unclaimed",
+              "claimed",
+              "used"
+            ],
+            "description": "Usage state of this code, derived from the redemption attempt ledger (`promotion_code_redemption_attempt`): `unclaimed` when no claim consumed it, `claimed` when it was claimed but never successfully redeemed, and `used` once at least one redemption attempt succeeded. Always present so the admin usage column and CSV export never conflate \"not claimed\" with a missing value."
+          },
+          "usedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Most recent successful redemption time (`promotion_code_redemption_attempt.occurred_at`) for this code; null while the code has never been used. A multi-use code reports its latest redemption."
           }
         }
       },
