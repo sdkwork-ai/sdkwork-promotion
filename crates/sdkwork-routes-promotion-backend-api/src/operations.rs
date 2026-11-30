@@ -53,6 +53,9 @@ struct ListParams {
     user_coupon_id: Option<String>,
     /// Discount-application filter: `order_id`.
     order_id: Option<String>,
+    /// Promotion-code filter: derived usage state (`unclaimed`/`claimed`/`used`).
+    /// Closed vocabulary; the service rejects any other value with 400.
+    usage_status: Option<String>,
 }
 
 /// Query for the redemption attempt ledger.
@@ -1974,6 +1977,7 @@ fn list_query(
         q.code_id.as_deref(),
         q.user_coupon_id.as_deref(),
         q.order_id.as_deref(),
+        q.usage_status.as_deref(),
     )
     .map_err(|e| validation(c, e.message()))?;
     Ok((page, query))

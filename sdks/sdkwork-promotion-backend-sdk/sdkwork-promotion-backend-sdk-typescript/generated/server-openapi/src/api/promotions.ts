@@ -377,6 +377,7 @@ export interface PromotionsCodesListParams {
   q?: string;
   status?: 'active' | 'disabled';
   codeBatchId?: string;
+  usageStatus?: 'unclaimed' | 'claimed' | 'used';
 }
 
 export class PromotionsCodesApi {
@@ -401,6 +402,7 @@ export class PromotionsCodesApi {
       { name: 'q', value: params?.q, style: 'form', explode: true, allowReserved: false },
       { name: 'status', value: params?.status, style: 'form', explode: true, allowReserved: false },
       { name: 'code_batch_id', value: params?.codeBatchId, style: 'form', explode: true, allowReserved: false },
+      { name: 'usage_status', value: params?.usageStatus, style: 'form', explode: true, allowReserved: false },
     ]);
     return this.client.request<{ items: PromotionCode[]; pageInfo: PageInfo; }>(appendQueryString(backendApiPath(`/promotions/codes`), query), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'page' });
   }

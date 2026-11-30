@@ -406,6 +406,9 @@
           },
           {
             "$ref": "#/components/parameters/CodeBatchId"
+          },
+          {
+            "$ref": "#/components/parameters/UsageStatus"
           }
         ],
         "responses": {
@@ -2059,6 +2062,19 @@
           "type": "integer",
           "format": "int64",
           "minimum": 1
+        }
+      },
+      "UsageStatus": {
+        "name": "usage_status",
+        "in": "query",
+        "description": "Filter promotion codes by the derived usage state: `unclaimed` (no claim consumed the code), `claimed` (claimed but never successfully redeemed), or `used` (at least one successful redemption). The vocabulary is closed: any other value is rejected with 400 instead of returning an unfiltered list.",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "unclaimed",
+            "claimed",
+            "used"
+          ]
         }
       },
       "StockId": {

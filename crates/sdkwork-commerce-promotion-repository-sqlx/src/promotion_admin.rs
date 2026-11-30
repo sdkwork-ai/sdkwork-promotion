@@ -39,7 +39,57 @@ const POSTGRES_STOCK_LIST_SQL: &str = "SELECT s.id, s.offer_id, s.stock_no, s.st
 
 
 
-const POSTGRES_CODE_COUNT_SQL: &str = "SELECT COUNT(*) FROM promotion_code WHERE tenant_id = $1 AND organization_id = $2 AND ($3 = '%%' OR LOWER(promotion_code) LIKE $3 OR LOWER(code_no) LIKE $3) AND ($4 IS NULL OR status = $4) AND ($5 IS NULL OR code_batch_id = CAST($5 AS TEXT))";
+/// Code list count.
+///
+/// The usage predicate mirrors the `usage_status` CASE in
+/// [`POSTGRES_CODE_LIST_SQL`] exactly. It is expressed as boolean alternatives
+/// so an absent filter (`$6 IS NULL`) never evaluates the attempt-ledger
+/// `EXISTS`, and an explicit `used`/`claimed`/`unclaimed` filter stays
+/// index-backed on `idx_pca_code`.
+const POSTGRES_CODE_COUNT_SQL: &str = r#"
+SELECT COUNT(*)
+FROM promotion_code pc
+WHERE pc.tenant_id = $1
+  AND pc.organization_id = $2
+  AND ($3 = '%%' OR LOWER(pc.promotion_code) LIKE $3 OR LOWER(pc.code_no) LIKE $3)
+  AND ($4 IS NULL OR pc.status = $4)
+  AND ($5 IS NULL OR pc.code_batch_id = CAST($5 AS TEXT))
+  AND (
+      $6 IS NULL
+      OR (
+          $6 = 'used'
+          AND EXISTS (
+              SELECT 1
+              FROM promotion_code_redemption_attempt a
+              WHERE a.tenant_id = pc.tenant_id
+                AND a.code_id = pc.id
+                AND a.outcome = 'succeeded'
+          )
+      )
+      OR (
+          $6 = 'claimed'
+          AND pc.claimed_quantity > 0
+          AND NOT EXISTS (
+              SELECT 1
+              FROM promotion_code_redemption_attempt a
+              WHERE a.tenant_id = pc.tenant_id
+                AND a.code_id = pc.id
+                AND a.outcome = 'succeeded'
+          )
+      )
+      OR (
+          $6 = 'unclaimed'
+          AND pc.claimed_quantity <= 0
+          AND NOT EXISTS (
+              SELECT 1
+              FROM promotion_code_redemption_attempt a
+              WHERE a.tenant_id = pc.tenant_id
+                AND a.code_id = pc.id
+                AND a.outcome = 'succeeded'
+          )
+      )
+  )
+"#;
 /// Code list read model.
 ///
 /// `usage_status` / `used_at` are derived from the append-only redemption
@@ -48,46 +98,66 @@ const POSTGRES_CODE_COUNT_SQL: &str = "SELECT COUNT(*) FROM promotion_code WHERE
 /// lookups. A code is `used` once any attempt succeeded, `claimed` while a
 /// claim consumed it without a successful redemption, and `unclaimed`
 /// otherwise. `used_at` is the most recent successful redemption because a
-/// multi-use code can be redeemed more than once.
+/// multi-use code can be redeemed more than once. The derived value is computed
+/// once per row in the inner query and then filtered as `$6`, so the usage
+/// filter and the selected column can never disagree.
 const POSTGRES_CODE_LIST_SQL: &str = r#"
 SELECT
-    pc.id,
-    pc.stock_id,
-    pc.offer_id,
-    pc.code_no,
-    pc.promotion_code,
-    pc.code_type,
-    pc.max_claims,
-    pc.claimed_quantity,
-    pc.starts_at AS starts_at,
-    pc.expires_at AS expires_at,
-    pc.status,
-    CASE
-        WHEN EXISTS (
-            SELECT 1
+    c.id,
+    c.stock_id,
+    c.offer_id,
+    c.code_no,
+    c.promotion_code,
+    c.code_type,
+    c.max_claims,
+    c.claimed_quantity,
+    c.starts_at AS starts_at,
+    c.expires_at AS expires_at,
+    c.status,
+    c.usage_status,
+    c.used_at
+FROM (
+    SELECT
+        pc.id,
+        pc.stock_id,
+        pc.offer_id,
+        pc.code_no,
+        pc.promotion_code,
+        pc.code_type,
+        pc.max_claims,
+        pc.claimed_quantity,
+        pc.starts_at AS starts_at,
+        pc.expires_at AS expires_at,
+        pc.status,
+        CASE
+            WHEN EXISTS (
+                SELECT 1
+                FROM promotion_code_redemption_attempt a
+                WHERE a.tenant_id = pc.tenant_id
+                  AND a.code_id = pc.id
+                  AND a.outcome = 'succeeded'
+            ) THEN 'used'
+            WHEN pc.claimed_quantity > 0 THEN 'claimed'
+            ELSE 'unclaimed'
+        END AS usage_status,
+        (
+            SELECT MAX(a.occurred_at)
             FROM promotion_code_redemption_attempt a
             WHERE a.tenant_id = pc.tenant_id
               AND a.code_id = pc.id
               AND a.outcome = 'succeeded'
-        ) THEN 'used'
-        WHEN pc.claimed_quantity > 0 THEN 'claimed'
-        ELSE 'unclaimed'
-    END AS usage_status,
-    (
-        SELECT MAX(a.occurred_at)
-        FROM promotion_code_redemption_attempt a
-        WHERE a.tenant_id = pc.tenant_id
-          AND a.code_id = pc.id
-          AND a.outcome = 'succeeded'
-    ) AS used_at
-FROM promotion_code pc
-WHERE pc.tenant_id = $1
-  AND pc.organization_id = $2
-  AND ($3 = '%%' OR LOWER(pc.promotion_code) LIKE $3 OR LOWER(pc.code_no) LIKE $3)
-  AND ($4 IS NULL OR pc.status = $4)
-  AND ($5 IS NULL OR pc.code_batch_id = CAST($5 AS TEXT))
-ORDER BY pc.created_at DESC
-LIMIT $6 OFFSET $7
+        ) AS used_at,
+        pc.created_at
+    FROM promotion_code pc
+    WHERE pc.tenant_id = $1
+      AND pc.organization_id = $2
+      AND ($3 = '%%' OR LOWER(pc.promotion_code) LIKE $3 OR LOWER(pc.code_no) LIKE $3)
+      AND ($4 IS NULL OR pc.status = $4)
+      AND ($5 IS NULL OR pc.code_batch_id = CAST($5 AS TEXT))
+) c
+WHERE ($6 IS NULL OR c.usage_status = $6)
+ORDER BY c.created_at DESC
+LIMIT $7 OFFSET $8
 "#;
 
 
@@ -810,6 +880,7 @@ async fn list_codes(
                     .bind(&search)
                     .bind(query.status.as_deref())
                     .bind(query.code_batch_id)
+                    .bind(query.usage_status.as_deref())
                     .fetch_one(pool)
                     .await
                     .map_err(|error| storage_error("list promotion codes", error))?;
@@ -819,6 +890,7 @@ async fn list_codes(
                 .bind(&search)
                 .bind(query.status.as_deref())
                 .bind(query.code_batch_id)
+                .bind(query.usage_status.as_deref())
                 .bind(query.page_size)
                 .bind(query.offset())
                 .fetch_all(pool)
@@ -1003,8 +1075,8 @@ fn decode_error(column: &str, error: sqlx::Error) -> CommerceServiceError {
 #[cfg(test)]
 mod tests {
     use super::{
-        POSTGRES_APPLICATION_COUNT_SQL, POSTGRES_APPLICATION_LIST_SQL, POSTGRES_CODE_LIST_SQL,
-        POSTGRES_STOCK_LIST_SQL,
+        POSTGRES_APPLICATION_COUNT_SQL, POSTGRES_APPLICATION_LIST_SQL, POSTGRES_CODE_COUNT_SQL,
+        POSTGRES_CODE_LIST_SQL, POSTGRES_STOCK_LIST_SQL,
     };
 
     #[test]
@@ -1081,7 +1153,16 @@ mod tests {
         assert!(!POSTGRES_CODE_LIST_SQL.contains("LOWER(a.code_id)"));
         // Existing paging and scoping behaviour is unchanged.
         assert!(POSTGRES_CODE_LIST_SQL.contains("pc.organization_id = $2"));
-        assert!(POSTGRES_CODE_LIST_SQL.contains("LIMIT $6 OFFSET $7"));
+        assert!(POSTGRES_CODE_LIST_SQL.contains("WHERE ($6 IS NULL OR c.usage_status = $6)"));
+        assert!(POSTGRES_CODE_LIST_SQL.contains("LIMIT $7 OFFSET $8"));
+        // The count mirrors the same closed usage vocabulary so a page never
+        // disagrees with its own total.
+        for derived in ["$6 = 'used'", "$6 = 'claimed'", "$6 = 'unclaimed'"] {
+            assert!(
+                POSTGRES_CODE_COUNT_SQL.contains(derived),
+                "code count is missing {derived}"
+            );
+        }
 
         // The mapper must decode both derived columns; a silently missing field
         // would surface as an empty usage column in the admin console.

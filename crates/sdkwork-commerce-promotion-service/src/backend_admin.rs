@@ -139,6 +139,10 @@ pub struct PromotionAdminListQuery {
     pub user_coupon_id: Option<String>,
     /// Discount-application filter: `promotion_discount_application.order_id`.
     pub order_id: Option<String>,
+    /// Promotion-code list filter: derived usage state — `unclaimed`, `claimed`,
+    /// or `used`. The vocabulary is closed; an unknown value is rejected at the
+    /// query boundary instead of silently returning an unfiltered list.
+    pub usage_status: Option<String>,
 }
 
 impl PromotionAdminListQuery {
@@ -153,6 +157,7 @@ impl PromotionAdminListQuery {
         code_id: Option<&str>,
         user_coupon_id: Option<&str>,
         order_id: Option<&str>,
+        usage_status: Option<&str>,
     ) -> Result<Self, CommerceServiceError> {
         if page < 1 {
             return Err(CommerceServiceError::validation("page must be at least 1"));
@@ -176,6 +181,18 @@ impl PromotionAdminListQuery {
                 ));
             }
         }
+        let usage_status = match optional_text(usage_status) {
+            None => None,
+            Some(value) => {
+                let normalized = value.to_ascii_lowercase();
+                if !matches!(normalized.as_str(), "unclaimed" | "claimed" | "used") {
+                    return Err(CommerceServiceError::validation(
+                        "usage_status must be one of unclaimed, claimed, used",
+                    ));
+                }
+                Some(normalized)
+            }
+        };
         Ok(Self {
             page,
             page_size,
@@ -188,6 +205,7 @@ impl PromotionAdminListQuery {
             code_id: optional_text(code_id),
             user_coupon_id: optional_text(user_coupon_id),
             order_id: optional_text(order_id),
+            usage_status,
         })
     }
 
@@ -2389,6 +2407,7 @@ mod tests {
             Some(" 7011 "),
             Some(" 8801 "),
             Some(" 9901 "),
+            None,
         )
         .expect("valid query");
         assert_eq!(query.code_id.as_deref(), Some("7011"));
@@ -2411,6 +2430,7 @@ mod tests {
             Some("   "),
             Some(""),
             None,
+            None,
         )
         .expect("blank filters are allowed");
         assert_eq!(blank.code_id, None);
@@ -2418,12 +2438,65 @@ mod tests {
         assert_eq!(blank.order_id, None);
 
         // Pagination bounds are unchanged.
+        assert!(PromotionAdminListQuery::new(
+            0, 20, None, None, None, None, None, None, None, None,
+        )
+        .is_err());
         assert!(
-            PromotionAdminListQuery::new(0, 20, None, None, None, None, None, None, None).is_err()
+            PromotionAdminListQuery::new(1, 0, None, None, None, None, None, None, None, None,)
+                .is_err()
         );
-        assert!(
-            PromotionAdminListQuery::new(1, 0, None, None, None, None, None, None, None).is_err()
-        );
+    }
+
+    #[test]
+    fn code_usage_filter_is_a_closed_vocabulary() {
+        let query = PromotionAdminListQuery::new(
+            1,
+            20,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(" USED "),
+        )
+        .expect("usage filter");
+        assert_eq!(query.usage_status.as_deref(), Some("used"));
+
+        // A blank value means "no filter", never an empty-string equality match.
+        let blank = PromotionAdminListQuery::new(
+            1,
+            20,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("  "),
+        )
+        .expect("blank usage filter");
+        assert_eq!(blank.usage_status, None);
+
+        // Any value outside the closed set is rejected before the repository runs.
+        for invalid in ["redeemed", "active", "unknown"] {
+            assert!(PromotionAdminListQuery::new(
+                1,
+                20,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(invalid),
+            )
+            .is_err());
+        }
     }
 
     #[test]
