@@ -7,8 +7,9 @@ use sdkwork_api_promotion_assembly::assemble_api_router_from_env;
 use sdkwork_iam_web_adapter::{
     build_web_framework_builder, iam_web_request_context_resolver_from_env,
 };
-use sdkwork_web_bootstrap::{ApiModuleRegistry, ComposedApiAssembly, infra_public_path_prefixes};
-use tower_http::trace::TraceLayer;
+use sdkwork_web_bootstrap::{infra_public_path_prefixes, ApiModuleRegistry, ComposedApiAssembly};
+use tower_http::trace::{DefaultOnRequest, DefaultOnResponse, TraceLayer};
+use tracing::Level;
 
 /// 环境变量名：允许的跨域来源列表，逗号分隔。
 ///
@@ -32,7 +33,17 @@ async fn main() {
         .expect("promotion API composition failed")
         .into_hosted(framework)
         .router
-        .layer(TraceLayer::new_for_http());
+        // Probe/scrape paths (`/healthz`, `/readyz`, `/livez`, `/metrics`) are
+        // hit on short fixed intervals and must not reach the request log.
+        .layer(
+            TraceLayer::new_for_http()
+                .make_span_with(|_request: &axum::http::Request<_>| {
+                    tracing::span!(Level::INFO, "request")
+                })
+                .on_request(DefaultOnRequest::new().level(Level::INFO))
+                .on_response(DefaultOnResponse::new().level(Level::INFO))
+                .on_failure(tower_http::trace::DefaultOnFailure::new().level(Level::ERROR)),
+        );
     let addr = std::env::var("PROMOTION_API_BIND").unwrap_or_else(|_| "0.0.0.0:18097".to_owned());
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
