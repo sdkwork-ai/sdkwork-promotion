@@ -9,6 +9,16 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./campaign": {
+      "types": "./src/campaign/index.ts",
+      "import": "./src/campaign/index.ts",
+      "default": "./src/campaign/index.ts"
+    },
+    "./campaign-path": {
+      "types": "./src/campaign/campaign-path.ts",
+      "import": "./src/campaign/campaign-path.ts",
+      "default": "./src/campaign/campaign-path.ts"
     }
   },
   "files": [

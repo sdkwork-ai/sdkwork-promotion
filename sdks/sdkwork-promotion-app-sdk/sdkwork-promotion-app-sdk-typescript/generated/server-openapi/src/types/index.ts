@@ -27,3 +27,5 @@ export type { WalletExchangeRateResult } from './wallet-exchange-rate-result';
 export type { PointsExchangeRulesResult } from './points-exchange-rules-result';
 export type { WalletPointsBalanceResult } from './wallet-points-balance-result';
 export type { WalletPointsHistoryResult } from './wallet-points-history-result';
+export type { PromotionsCampaignsRetrieveResult } from './promotions-campaigns-retrieve-result';
+export type { PromotionsUserCouponsClaimsCreateRequest } from './promotions-user-coupons-claims-create-request';

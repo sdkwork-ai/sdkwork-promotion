@@ -9,11 +9,12 @@ use sdkwork_commerce_promotion_repository_sqlx::{
 use sdkwork_commerce_promotion_service::{
     ApplyPromotionDiscountCommand, ClaimPromotionUserCouponCommand, ConsumeMemberCardCommand,
     GrantMemberCardCommand, MemberCardConsumptionOutcome, MemberCardListQuery, PointsBalance,
-    PromotionCodeRedemptionPreview,
-    PointsBalanceQuery, PointsHistoryItem, PointsHistoryQuery, PromotionCodeRedemptionCommand,
-    PromotionCodeRedemptionOutcome, PromotionMemberCard, PromotionUserCouponItem,
-    PromotionUserCouponListQuery, RetrieveMemberCardQuery, ReversePromotionDiscountCommand,
-    PromotionOfferCatalogItem, PromotionOfferCatalogQuery, PromotionCouponBenefit,
+    PointsBalanceQuery, PointsHistoryItem, PointsHistoryQuery, PromotionCampaignCatalogItem,
+    PromotionCampaignCatalogOffer, PromotionCampaignCatalogQuery, PromotionCodeRedemptionCommand,
+    PromotionCodeRedemptionOutcome, PromotionCodeRedemptionPreview, PromotionCouponBenefit,
+    PromotionMemberCard, PromotionOfferCatalogItem, PromotionOfferCatalogQuery,
+    PromotionUserCouponItem, PromotionUserCouponListQuery, RetrieveMemberCardQuery,
+    ReversePromotionDiscountCommand,
 };
 use sdkwork_contract_service::CommerceServiceError;
 use sdkwork_iam_context_service::IamAppContext;
@@ -50,6 +51,12 @@ pub trait CommercePromotionStore: Send + Sync {
         query: PromotionOfferCatalogQuery,
         offer_id: &'a str,
     ) -> CommercePromotionFuture<'a, Option<PromotionOfferCatalogItem>>;
+
+    fn retrieve_promotion_campaign_catalog<'a>(
+        &'a self,
+        query: PromotionCampaignCatalogQuery,
+        campaign_id: &'a str,
+    ) -> CommercePromotionFuture<'a, Option<PromotionCampaignCatalogItem>>;
 
     fn retrieve_points_balance<'a>(
         &'a self,
@@ -187,6 +194,54 @@ struct PromotionOfferCatalogResponse {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+struct PromotionCampaignCouponResponse {
+    coupon_id: String,
+    name: String,
+    description: Option<String>,
+    #[serde(rename = "type")]
+    coupon_type: String,
+    status: String,
+    can_receive: bool,
+    claimed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unavailable_reason: Option<String>,
+    amount: String,
+    min_consume: Option<String>,
+    total: Option<String>,
+    remaining_count: String,
+    get_limit: String,
+    stackable: bool,
+    start_time: String,
+    end_time: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    claim_start_time: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    claim_end_time: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    benefit_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    benefit_amount: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    benefit_currency_code: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PromotionCampaignResponse {
+    id: String,
+    campaign_no: String,
+    name: String,
+    description: Option<String>,
+    status: String,
+    channel_scope: String,
+    audience_scope: String,
+    starts_at: String,
+    ends_at: Option<String>,
+    coupons: Vec<PromotionCampaignCouponResponse>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct PointsBalanceResponse {
     available_points: i64,
     frozen_points: i64,
@@ -242,6 +297,17 @@ impl CommercePromotionStore for PostgresCommercePromotionStore {
         Box::pin(async move {
             let items = self.list_promotion_offer_catalog(query).await?;
             Ok(items.into_iter().find(|item| item.id == offer_id))
+        })
+    }
+
+    fn retrieve_promotion_campaign_catalog<'a>(
+        &'a self,
+        query: PromotionCampaignCatalogQuery,
+        campaign_id: &'a str,
+    ) -> CommercePromotionFuture<'a, Option<PromotionCampaignCatalogItem>> {
+        Box::pin(async move {
+            self.retrieve_promotion_campaign_catalog(&query, campaign_id)
+                .await
         })
     }
 
@@ -355,6 +421,10 @@ pub fn build_app_promotion_router(store: Arc<dyn CommercePromotionStore>) -> Rou
         .route(
             "/app/v3/api/promotions/offers/{offerId}",
             get(retrieve_promotion_offer),
+        )
+        .route(
+            "/app/v3/api/promotions/campaigns/{campaignId}",
+            get(retrieve_promotion_campaign),
         )
         .route("/app/v3/api/wallet/points", get(fetch_points_balance))
         .route(
@@ -805,6 +875,44 @@ async fn retrieve_promotion_offer(
     }
 }
 
+/// Campaign landing page read for a scanned QR code.
+///
+/// Credentials are optional: the QR code is scanned by visitors who are not
+/// signed in yet, so the campaign and its coupon terms must be readable
+/// anonymously. When credentials *are* presented, each coupon additionally
+/// reports whether the caller already holds it (`claimed`), which lets the page
+/// render "已领取" instead of offering a claim the API would reject.
+async fn retrieve_promotion_campaign(
+    State(state): State<AppPromotionState>,
+    request_context: Option<Extension<WebRequestContext>>,
+    axum::extract::Path(campaign_id): axum::extract::Path<String>,
+) -> Response {
+    let ctx = request_context.as_ref().map(|ext| &ext.0);
+    let subject = catalog_runtime_subject(ctx);
+    let viewer_user_id = if subject.user_id.trim().is_empty() {
+        None
+    } else {
+        Some(subject.user_id.as_str())
+    };
+    let query = match PromotionCampaignCatalogQuery::new(
+        &subject.tenant_id,
+        subject.organization_id.as_deref(),
+        viewer_user_id,
+    ) {
+        Ok(query) => query,
+        Err(error) => return crate::api_response::map_service_error(ctx, error),
+    };
+    match state
+        .store
+        .retrieve_promotion_campaign_catalog(query, &campaign_id)
+        .await
+    {
+        Ok(Some(item)) => crate::api_response::success_item(ctx, map_promotion_campaign(item)),
+        Ok(None) => crate::api_response::not_found(ctx, "promotion campaign not found"),
+        Err(error) => crate::api_response::map_service_error(ctx, error),
+    }
+}
+
 async fn retrieve_promotion_user_coupon(
     State(state): State<AppPromotionState>,
     runtime_context: Option<Extension<IamAppContext>>,
@@ -937,6 +1045,65 @@ fn validate_promotion_code_redemption_request(
         return Err("promotion code must contain only visible ASCII characters".to_owned());
     }
     Ok(code)
+}
+
+fn map_promotion_campaign(value: PromotionCampaignCatalogItem) -> PromotionCampaignResponse {
+    PromotionCampaignResponse {
+        id: value.id,
+        campaign_no: value.campaign_no,
+        name: value.name,
+        description: value.description,
+        status: value.status,
+        channel_scope: value.channel_scope,
+        audience_scope: value.audience_scope,
+        starts_at: value.starts_at,
+        ends_at: value.ends_at,
+        coupons: value
+            .offers
+            .into_iter()
+            .map(map_promotion_campaign_coupon)
+            .collect(),
+    }
+}
+
+fn map_promotion_campaign_coupon(
+    value: PromotionCampaignCatalogOffer,
+) -> PromotionCampaignCouponResponse {
+    let PromotionCampaignCatalogOffer {
+        item,
+        claimed,
+        claimable,
+        unavailable_reason,
+    } = value;
+    let claim_start_time = item.claim_starts_at.clone();
+    let claim_end_time = item.claim_ends_at.clone();
+    let base = map_promotion_offer_catalog(item);
+    PromotionCampaignCouponResponse {
+        coupon_id: base.coupon_id,
+        name: base.name,
+        description: base.description,
+        coupon_type: base.coupon_type,
+        status: base.status,
+        // `canReceive` keeps the storefront flag meaning "the claim action is
+        // available right now"; the precise reason travels in
+        // `unavailableReason`.
+        can_receive: claimable,
+        claimed,
+        unavailable_reason,
+        amount: base.amount,
+        min_consume: base.min_consume,
+        total: base.total,
+        remaining_count: base.remaining_count,
+        get_limit: base.get_limit,
+        stackable: base.stackable,
+        start_time: base.start_time,
+        end_time: base.end_time,
+        claim_start_time,
+        claim_end_time,
+        benefit_kind: base.benefit_kind,
+        benefit_amount: base.benefit_amount,
+        benefit_currency_code: base.benefit_currency_code,
+    }
 }
 
 fn map_promotion_offer_catalog(value: PromotionOfferCatalogItem) -> PromotionOfferCatalogResponse {
@@ -1365,5 +1532,52 @@ mod tests {
         assert_eq!(minor_units_to_major_string("-250"), "-2.50");
         assert_eq!(minor_units_to_major_string("80.00"), "80.00");
         assert_eq!(minor_units_to_major_string(""), "0.00");
+    }
+
+    fn campaign_offer(
+        claimed: bool,
+        claimable: bool,
+        unavailable_reason: Option<&str>,
+    ) -> PromotionCampaignCatalogOffer {
+        PromotionCampaignCatalogOffer {
+            item: catalog_offer(None, Some("2000")),
+            claimed,
+            claimable,
+            unavailable_reason: unavailable_reason.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn campaign_landing_page_maps_every_coupon_of_the_campaign() {
+        let response = map_promotion_campaign(PromotionCampaignCatalogItem {
+            id: "campaign-1".to_owned(),
+            campaign_no: "CAM-1".to_owned(),
+            name: "Double Twelve".to_owned(),
+            description: Some("Claim before it ends".to_owned()),
+            status: "active".to_owned(),
+            channel_scope: "ALL".to_owned(),
+            audience_scope: "ALL".to_owned(),
+            starts_at: "2026-12-01T00:00:00.000Z".to_owned(),
+            ends_at: Some("2026-12-31T00:00:00.000Z".to_owned()),
+            offers: vec![
+                campaign_offer(false, true, None),
+                campaign_offer(true, false, None),
+                campaign_offer(false, false, Some("sold_out")),
+            ],
+        });
+        assert_eq!(response.id, "campaign-1");
+        assert_eq!(response.campaign_no, "CAM-1");
+        assert_eq!(response.coupons.len(), 3);
+        assert!(response.coupons[0].can_receive);
+        assert!(!response.coupons[0].claimed);
+        assert_eq!(response.coupons[0].unavailable_reason, None);
+        assert!(response.coupons[1].claimed);
+        assert!(!response.coupons[1].can_receive);
+        assert_eq!(
+            response.coupons[2].unavailable_reason.as_deref(),
+            Some("sold_out")
+        );
+        // The coupon value keeps the storefront major-unit shape.
+        assert_eq!(response.coupons[0].amount, "2000");
     }
 }

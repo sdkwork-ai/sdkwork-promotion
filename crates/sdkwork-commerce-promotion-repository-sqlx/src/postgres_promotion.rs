@@ -3,13 +3,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use sdkwork_commerce_promotion_service::{
     ApplyPromotionDiscountCommand, ClaimPromotionUserCouponCommand, ConsumeMemberCardCommand,
     GrantMemberCardCommand, MemberCardConsumptionOutcome, MemberCardListQuery, PointsBalance,
-    PointsBalanceQuery, PointsHistoryItem, PointsHistoryQuery, PromotionCodeRedemptionCommand,
+    PointsBalanceQuery, PointsHistoryItem, PointsHistoryQuery, PromotionAdminScope,
+    PromotionAssetGrantReportQuery, PromotionAssetGrantSummary, PromotionCampaignCatalogItem,
+    PromotionCampaignCatalogOffer, PromotionCampaignCatalogQuery, PromotionCodeRedemptionCommand,
     PromotionCodeRedemptionOutcome, PromotionCodeRedemptionPreview, PromotionCouponBenefit,
-    PromotionMemberCard,
+    PromotionMemberCard, PromotionOfferCatalogItem, PromotionOfferCatalogQuery,
     PromotionOrderCouponBenefit, PromotionOrderCouponBenefitKind, PromotionSubscriptionPeriod,
     PromotionUserCouponItem, PromotionUserCouponListQuery, RetrieveMemberCardQuery,
-    PromotionOfferCatalogItem, PromotionOfferCatalogQuery, PromotionAssetGrantSummary,
-    PromotionAssetGrantReportQuery, PromotionAdminScope,
     ReversePromotionDiscountCommand, DISCOUNT_APPLICATION_AUDIT_AGGREGATE_TYPE,
     DISCOUNT_APPLICATION_RELEASE_AUDIT_ACTION,
 };
@@ -696,6 +696,213 @@ fn user_coupon_benefit_display(
                 })
             })
             .collect()
+    }
+
+    /// Campaign landing-page read: campaign copy plus every live coupon offer.
+    ///
+    /// The landing page is opened by anonymous visitors (a scanned QR code), so
+    /// the read is scoped by the storefront tenant/organization instead of a
+    /// user. `viewer_user_id` only decorates each offer with the visitor's own
+    /// claim state; it never filters the coupon list.
+    ///
+    /// Offers are returned even when they cannot be claimed anymore (sold out,
+    /// claim window closed, offer window closed). The landing page announces
+    /// those offers in its campaign copy, so hiding them would make the page
+    /// disagree with the campaign and the printed material.
+    pub async fn retrieve_promotion_campaign_catalog(
+        &self,
+        query: &PromotionCampaignCatalogQuery,
+        campaign_id: &str,
+    ) -> Result<Option<PromotionCampaignCatalogItem>, CommerceServiceError> {
+        let campaign_id = campaign_id.trim();
+        if campaign_id.is_empty() {
+            return Ok(None);
+        }
+        let organization_id = organization_binding(query.organization_id.as_deref());
+        // `draft`, `archived`, and `cancelled` campaigns are admin-only working
+        // states; a public landing page must never expose them. Scheduled and
+        // ended campaigns stay readable so a printed QR code keeps explaining
+        // what it belonged to.
+        let campaign_row = sqlx::query(
+            r#"
+            SELECT id,
+                   campaign_no,
+                   display_name AS name,
+                   description,
+                   status,
+                   channel_scope,
+                   audience_scope,
+                   CAST(starts_at AS TEXT) AS starts_at,
+                   CAST(ends_at AS TEXT) AS ends_at
+            FROM promotion_campaign
+            WHERE id = CAST($1 AS TEXT)
+              AND tenant_id = CAST($2 AS TEXT)
+              AND organization_id = CAST($3 AS TEXT)
+              AND status NOT IN ('draft', 'archived', 'cancelled')
+            "#,
+        )
+        .bind(campaign_id)
+        .bind(&query.tenant_id)
+        .bind(organization_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|error| store_error("failed to load promotion campaign", error))?;
+        let Some(campaign_row) = campaign_row else {
+            return Ok(None);
+        };
+
+        let sql = format!(
+            r#"
+            SELECT o.id,
+                   o.display_name AS name,
+                   o.description,
+                   o.offer_type,
+                   o.combinability,
+                   CAST(o.starts_at AS TEXT) AS starts_at,
+                   CAST(o.ends_at AS TEXT) AS ends_at,
+                   CAST(v.discount_value AS TEXT) AS discount_value,
+                   CAST(v.minimum_amount AS TEXT) AS minimum_amount,
+                   v.currency_code,
+                   v.rule_json,
+                   s.total_quantity,
+                   COALESCE(s.available_quantity, 0) AS available_quantity,
+                   COALESCE(s.per_user_limit, 1) AS per_user_limit,
+                   CAST(s.claim_starts_at AS TEXT) AS claim_starts_at,
+                   CAST(s.claim_ends_at AS TEXT) AS claim_ends_at,
+                   ({offer_started}) AS offer_started,
+                   ({offer_not_ended}) AS offer_not_ended,
+                   ({claim_started}) AS claim_started,
+                   ({claim_not_ended}) AS claim_not_ended
+            FROM promotion_offer o
+            JOIN promotion_offer_version v
+              ON v.tenant_id = o.tenant_id AND v.id = o.current_offer_version_id
+            LEFT JOIN LATERAL (
+                SELECT CAST(SUM(COALESCE(st.total_quantity, 0)) AS BIGINT) AS total_quantity,
+                       CAST(SUM(COALESCE(st.available_quantity, 0)) AS BIGINT) AS available_quantity,
+                       CAST(MIN(COALESCE(st.per_user_limit, 1)) AS BIGINT) AS per_user_limit,
+                       MIN(st.claim_starts_at) AS claim_starts_at,
+                       MAX(st.claim_ends_at) AS claim_ends_at
+                FROM promotion_coupon_stock st
+                WHERE st.tenant_id = o.tenant_id
+                  AND st.offer_id = o.id
+                  AND st.status = 'active'
+            ) s ON TRUE
+            WHERE o.tenant_id = CAST($1 AS TEXT)
+              AND o.organization_id = CAST($2 AS TEXT)
+              AND o.campaign_id = CAST($3 AS TEXT)
+              AND o.deleted_at IS NULL
+              -- Only published offers are public: a draft or disabled offer is an
+              -- admin working state and must never leak through a printed QR code.
+              AND o.status = 'active'
+            ORDER BY o.priority DESC, o.starts_at ASC, o.id ASC
+            "#,
+            offer_started = window_started("o.starts_at"),
+            offer_not_ended = window_not_ended("o.ends_at"),
+            claim_started = window_started("s.claim_starts_at"),
+            claim_not_ended = window_not_ended("s.claim_ends_at"),
+        );
+        let offer_rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+            .bind(&query.tenant_id)
+            .bind(organization_id)
+            .bind(campaign_id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|error| store_error("failed to list campaign coupon offers", error))?;
+
+        let claimed_offer_ids = match query.viewer_user_id.as_deref() {
+            Some(user_id) => {
+                let rows = sqlx::query(
+                    r#"
+                    SELECT DISTINCT uc.offer_id AS offer_id
+                    FROM promotion_user_coupon uc
+                    WHERE uc.tenant_id = CAST($1 AS TEXT)
+                      AND uc.organization_id = CAST($2 AS TEXT)
+                      AND uc.subject_type = $3
+                      AND uc.subject_id = CAST($4 AS TEXT)
+                      AND uc.status NOT IN ('disabled', 'expired')
+                      AND uc.offer_id IN (
+                          SELECT o.id
+                          FROM promotion_offer o
+                          WHERE o.tenant_id = uc.tenant_id
+                            AND o.campaign_id = CAST($5 AS TEXT)
+                      )
+                    "#,
+                )
+                .bind(&query.tenant_id)
+                .bind(organization_id)
+                .bind(USER_SUBJECT_TYPE)
+                .bind(user_id)
+                .bind(campaign_id)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(|error| store_error("failed to load campaign claim state", error))?;
+                rows.iter()
+                    .map(|row| string_cell(row, "offer_id"))
+                    .filter(|value| !value.is_empty())
+                    .collect::<std::collections::HashSet<String>>()
+            }
+            None => std::collections::HashSet::new(),
+        };
+
+        let mut offers = Vec::with_capacity(offer_rows.len());
+        for row in offer_rows.iter() {
+            let available_quantity = integer_cell(row, "available_quantity");
+            let offer_window_open =
+                boolean_cell(row, "offer_started") && boolean_cell(row, "offer_not_ended");
+            let claim_window_open =
+                boolean_cell(row, "claim_started") && boolean_cell(row, "claim_not_ended");
+            let claimed = claimed_offer_ids.contains(&string_cell(row, "id"));
+            let claimable =
+                !claimed && offer_window_open && claim_window_open && available_quantity > 0;
+            let unavailable_reason = unavailable_reason(
+                claimable,
+                claimed,
+                offer_window_open,
+                boolean_cell(row, "offer_not_ended"),
+                claim_window_open,
+                boolean_cell(row, "claim_not_ended"),
+                available_quantity,
+            );
+            let item = PromotionOfferCatalogItem {
+                id: string_cell(row, "id"),
+                name: string_cell(row, "name"),
+                description: optional_string_cell(row, "description"),
+                offer_type: string_cell(row, "offer_type"),
+                combinability: string_cell(row, "combinability"),
+                starts_at: string_cell(row, "starts_at"),
+                ends_at: optional_string_cell(row, "ends_at"),
+                discount_value: optional_string_cell(row, "discount_value"),
+                minimum_amount: optional_string_cell(row, "minimum_amount"),
+                currency_code: optional_string_cell(row, "currency_code"),
+                coupon_benefit: parse_admin_coupon_benefit(
+                    optional_string_cell(row, "rule_json").as_deref(),
+                )?,
+                total_quantity: optional_integer_cell(row, "total_quantity"),
+                available_quantity,
+                per_user_limit: integer_cell(row, "per_user_limit"),
+                claim_starts_at: optional_string_cell(row, "claim_starts_at"),
+                claim_ends_at: optional_string_cell(row, "claim_ends_at"),
+            };
+            offers.push(PromotionCampaignCatalogOffer {
+                item,
+                claimed,
+                claimable,
+                unavailable_reason,
+            });
+        }
+
+        Ok(Some(PromotionCampaignCatalogItem {
+            id: string_cell(&campaign_row, "id"),
+            campaign_no: string_cell(&campaign_row, "campaign_no"),
+            name: string_cell(&campaign_row, "name"),
+            description: optional_string_cell(&campaign_row, "description"),
+            status: string_cell(&campaign_row, "status"),
+            channel_scope: string_cell(&campaign_row, "channel_scope"),
+            audience_scope: string_cell(&campaign_row, "audience_scope"),
+            starts_at: string_cell(&campaign_row, "starts_at"),
+            ends_at: optional_string_cell(&campaign_row, "ends_at"),
+            offers,
+        }))
     }
 
     pub async fn summarize_asset_grants(
@@ -5203,6 +5410,47 @@ fn redeem_request_hash(command: &PromotionCodeRedemptionCommand) -> String {
         &command.code,
         &command.request_no,
     ])
+}
+
+fn boolean_cell(row: &sqlx::postgres::PgRow, column: &str) -> bool {
+    row.try_get::<bool, _>(column).unwrap_or(false)
+}
+
+/// Classifies why a live offer cannot be claimed, so the campaign landing page
+/// renders the precise state (`not_started`, `ended`, `sold_out`) instead of a
+/// generic "unavailable" label.
+fn unavailable_reason(
+    claimable: bool,
+    claimed: bool,
+    offer_window_open: bool,
+    offer_not_ended: bool,
+    claim_window_open: bool,
+    claim_not_ended: bool,
+    available_quantity: i64,
+) -> Option<String> {
+    if claimable || claimed {
+        return None;
+    }
+    let reason = if !offer_window_open {
+        if offer_not_ended {
+            "not_started"
+        } else {
+            "ended"
+        }
+    } else if !claim_window_open {
+        if claim_not_ended {
+            "not_started"
+        } else {
+            "ended"
+        }
+    } else if available_quantity <= 0 {
+        "sold_out"
+    } else {
+        // Every guard passes but the offer is not claimable: treat the offer as
+        // exhausted rather than advertising a claim the API would reject.
+        "sold_out"
+    };
+    Some(reason.to_owned())
 }
 
 pub(crate) fn optional_string_cell(row: &sqlx::postgres::PgRow, column: &str) -> Option<String> {

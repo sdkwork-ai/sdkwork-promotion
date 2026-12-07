@@ -1,4 +1,4 @@
-﻿export const APP_PROMOTION_METHOD_TREE = {
+export const APP_PROMOTION_METHOD_TREE = {
   promotions: {
     userCoupons: {
       list: true,
@@ -11,6 +11,11 @@
     },
     offers: {
       list: true,
+      retrieve: true,
+    },
+    // Public campaign landing page opened by a printed QR code: the campaign
+    // copy and its coupon offers are readable before the visitor signs in.
+    campaigns: {
       retrieve: true,
     },
     codes: {

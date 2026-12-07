@@ -841,7 +841,17 @@
         ],
         "x-sdkwork-owner": "sdkwork-promotion",
         "x-sdkwork-api-authority": "sdkwork-promotion-app-api",
-        "x-sdkwork-api-surface": "app-api"
+        "x-sdkwork-api-surface": "app-api",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromotionsUserCouponsClaimsCreateRequest"
+              }
+            }
+          },
+          "required": true
+        }
       }
     },
     "/app/v3/api/promotions/user_coupons": {
@@ -1753,6 +1763,110 @@
           }
         ]
       }
+    },
+    "/app/v3/api/promotions/campaigns/{campaignId}": {
+      "get": {
+        "description": "Retrieve. Reads campaign copy and the campaign's coupon offers. Writes none. File targets none.",
+        "operationId": "campaigns.retrieve",
+        "parameters": [
+          {
+            "description": "Campaign id path parameter.",
+            "in": "path",
+            "name": "campaignId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromotionsCampaignsRetrieveResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error response."
+          }
+        },
+        "security": [
+          {
+            "AccessToken": [],
+            "AuthToken": []
+          }
+        ],
+        "summary": "Retrieve",
+        "tags": [
+          "promotions"
+        ],
+        "x-contract-kind": "read",
+        "x-file-targets": [],
+        "x-read-sources": [
+          "system"
+        ],
+        "x-route-scope": "console",
+        "x-sdk-domain": "promotion",
+        "x-sdkwork-domain": "promotion",
+        "x-sdkwork-resource": "promotions.campaigns",
+        "x-source-file": "tools/bootstrap_frontend_contract_from_route_manifest.py",
+        "x-write-tables": [],
+        "x-sdkwork-owner": "sdkwork-promotion",
+        "x-sdkwork-api-authority": "sdkwork-promotion-app-api",
+        "x-sdkwork-api-surface": "app-api",
+        "x-sdkwork-auth-mode": "dual-token-or-anonymous"
+      }
     }
   },
   "components": {
@@ -2522,6 +2636,56 @@
         ],
         "description": "Result schema exposed by Cloud Router.",
         "x-operation-id": "wallet.points.history"
+      },
+      "PromotionsCampaignsRetrieveResult": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SdkWorkApiResponse"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Object schema used by promotions campaigns retrieve result.",
+            "properties": {
+              "data": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/NoData"
+                  }
+                ],
+                "description": "No business data returned by this operation."
+              }
+            },
+            "required": [
+              "data"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Promotions campaigns retrieve result schema exposed by Cloud Router.",
+        "x-operation-id": "promotions.campaigns.retrieve"
+      },
+      "PromotionsUserCouponsClaimsCreateRequest": {
+        "additionalProperties": false,
+        "description": "Claim one promotion offer for the authenticated subject.",
+        "properties": {
+          "offerId": {
+            "description": "Promotion offer id to claim.",
+            "type": "string"
+          },
+          "requestNo": {
+            "description": "Optional idempotency request number supplied by the client.",
+            "type": "string"
+          },
+          "sourceType": {
+            "description": "Optional claim source, for example points_exchange.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "offerId"
+        ],
+        "type": "object",
+        "x-operation-id": "promotions.userCoupons.claims.create"
       }
     },
     "securitySchemes": {

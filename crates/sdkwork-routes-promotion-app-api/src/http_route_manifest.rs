@@ -21,6 +21,13 @@ const HTTP_ROUTES: &[HttpRoute] = &[
         "/app/v3/api/promotions/offers/{offerId}",
         "promotions.offers.retrieve",
     ),
+    // A campaign landing page is opened by scanning a QR code, so the campaign
+    // and its coupon terms must be readable before the visitor signs in.
+    dual_token_or_anonymous(
+        HttpMethod::Get,
+        "/app/v3/api/promotions/campaigns/{campaignId}",
+        "promotions.campaigns.retrieve",
+    ),
     public(
         HttpMethod::Get,
         "/app/v3/api/wallet/exchange_rate",
@@ -181,6 +188,12 @@ mod tests {
         assert_optional_credential("GET", "/app/v3/api/promotions/offers");
         assert_optional_credential("GET", "/app/v3/api/promotions/offers/{offerId}");
         assert_optional_credential("GET", "/app/v3/api/promotions/offers/offer-1");
+    }
+
+    #[test]
+    fn campaign_landing_page_route_allows_anonymous_qr_visitors() {
+        assert_optional_credential("GET", "/app/v3/api/promotions/campaigns/{campaignId}");
+        assert_optional_credential("GET", "/app/v3/api/promotions/campaigns/campaign-1");
     }
 
     #[test]

@@ -1,8 +1,22 @@
 import { appApiPath } from './paths';
 import type { ApiRequestOptions, HttpClient } from '../http/client';
 
-import type { NoData, PromotionsCodesRedemptionsCreateRequest, PromotionsCodesRedemptionsCreateResult, PromotionsMemberCardsConsumptionsCreateRequest } from '../types';
+import type { NoData, PromotionsCodesRedemptionsCreateRequest, PromotionsCodesRedemptionsCreateResult, PromotionsMemberCardsConsumptionsCreateRequest, PromotionsUserCouponsClaimsCreateRequest } from '../types';
 
+
+export class PromotionsCampaignsApi {
+  private client: HttpClient;
+
+  constructor(client: HttpClient) {
+    this.client = client;
+  }
+
+
+/** Retrieve */
+  async retrieve(campaignId: string, requestOptions?: ApiRequestOptions): Promise<NoData> {
+    return this.client.request<NoData>(appApiPath(`/promotions/campaigns/${serializePathParameter(campaignId, { name: 'campaignId', style: 'simple', explode: false })}`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'data' });
+  }
+}
 
 export class PromotionsPointsApi {
   private client: HttpClient;
@@ -13,7 +27,7 @@ export class PromotionsPointsApi {
 
 
 /** List */
-  async exchangeRules(requestOptions?: ApiRequestOptions): Promise<NoData> {
+  async list(requestOptions?: ApiRequestOptions): Promise<NoData> {
     return this.client.request<NoData>(appApiPath(`/wallet/points/exchanges/rules`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, skipAuth: true, sdkworkUnwrapKind: 'data' });
   }
 }
@@ -27,13 +41,8 @@ export class PromotionsWalletPointsApi {
 
 
 /** List */
-  async balance(requestOptions?: ApiRequestOptions): Promise<NoData> {
+  async list(requestOptions?: ApiRequestOptions): Promise<NoData> {
     return this.client.request<NoData>(appApiPath(`/wallet/points`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'data' });
-  }
-
-/** List */
-  async history(requestOptions?: ApiRequestOptions): Promise<NoData> {
-    return this.client.request<NoData>(appApiPath(`/wallet/points/history`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'data' });
   }
 }
 
@@ -48,7 +57,7 @@ export class PromotionsWalletApi {
 
 
 /** List */
-  async exchangeRate(requestOptions?: ApiRequestOptions): Promise<NoData> {
+  async list(requestOptions?: ApiRequestOptions): Promise<NoData> {
     return this.client.request<NoData>(appApiPath(`/wallet/exchange_rate`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, skipAuth: true, sdkworkUnwrapKind: 'data' });
   }
 }
@@ -113,8 +122,8 @@ export class PromotionsUserCouponsClaimsApi {
 
 
 /** Create */
-  async create(requestOptions?: ApiRequestOptions): Promise<NoData> {
-    return this.client.request<NoData>(appApiPath(`/promotions/user_coupon_claims`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, sdkworkUnwrapKind: 'data' });
+  async create(body: PromotionsUserCouponsClaimsCreateRequest, requestOptions?: ApiRequestOptions): Promise<NoData> {
+    return this.client.request<NoData>(appApiPath(`/promotions/user_coupon_claims`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', sdkworkUnwrapKind: 'data' });
   }
 }
 
@@ -151,12 +160,12 @@ export class PromotionsOffersApi {
 
 /** List */
   async list(requestOptions?: ApiRequestOptions): Promise<NoData> {
-    return this.client.request<NoData>(appApiPath(`/promotions/offers`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, skipAuth: true, sdkworkUnwrapKind: 'data' });
+    return this.client.request<NoData>(appApiPath(`/promotions/offers`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'data' });
   }
 
 /** Retrieve */
   async retrieve(offerId: string, requestOptions?: ApiRequestOptions): Promise<NoData> {
-    return this.client.request<NoData>(appApiPath(`/promotions/offers/${serializePathParameter(offerId, { name: 'offerId', style: 'simple', explode: false })}`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, skipAuth: true, sdkworkUnwrapKind: 'data' });
+    return this.client.request<NoData>(appApiPath(`/promotions/offers/${serializePathParameter(offerId, { name: 'offerId', style: 'simple', explode: false })}`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'data' });
   }
 }
 
@@ -262,6 +271,7 @@ export class PromotionsApi {
   public readonly memberCards: PromotionsMemberCardsApi;
   public readonly wallet: PromotionsWalletApi;
   public readonly points: PromotionsPointsApi;
+  public readonly campaigns: PromotionsCampaignsApi;
 
   constructor(client: HttpClient) {
     this.codes = new PromotionsCodesApi(client);
@@ -271,6 +281,7 @@ export class PromotionsApi {
     this.memberCards = new PromotionsMemberCardsApi(client);
     this.wallet = new PromotionsWalletApi(client);
     this.points = new PromotionsPointsApi(client);
+    this.campaigns = new PromotionsCampaignsApi(client);
   }
 
 }

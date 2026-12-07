@@ -149,6 +149,72 @@ impl PromotionOfferCatalogQuery {
     }
 }
 
+/// One coupon offer on a campaign landing page.
+///
+/// The landing page shows every live offer of a campaign, including offers the
+/// visitor can no longer claim (sold out, not started, ended), because hiding
+/// them would make the page contradict the campaign copy that announced them.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PromotionCampaignCatalogOffer {
+    /// Claimable catalogue terms reused from the offer centre projection.
+    pub item: PromotionOfferCatalogItem,
+    /// The signed-in visitor already holds a coupon for this offer.
+    pub claimed: bool,
+    /// Every claim guard passes and the visitor has not claimed it yet.
+    pub claimable: bool,
+    /// Machine-readable reason when `claimable` is false and the offer is not
+    /// merely `claimed`: `sold_out`, `not_started`, or `ended`.
+    pub unavailable_reason: Option<String>,
+}
+
+/// Public campaign landing-page projection: campaign copy plus its coupons.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PromotionCampaignCatalogItem {
+    pub id: String,
+    pub campaign_no: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub status: String,
+    pub channel_scope: String,
+    pub audience_scope: String,
+    pub starts_at: String,
+    pub ends_at: Option<String>,
+    pub offers: Vec<PromotionCampaignCatalogOffer>,
+}
+
+/// Scope of a campaign landing-page read.
+///
+/// `viewer_user_id` is the authenticated visitor's user id when credentials were
+/// presented; an anonymous visitor leaves it empty and every offer reports
+/// `claimed == false` because no coupon history can be resolved.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PromotionCampaignCatalogQuery {
+    pub tenant_id: String,
+    pub organization_id: Option<String>,
+    pub viewer_user_id: Option<String>,
+}
+
+impl PromotionCampaignCatalogQuery {
+    pub fn new(
+        tenant_id: &str,
+        organization_id: Option<&str>,
+        viewer_user_id: Option<&str>,
+    ) -> Result<Self, CommerceServiceError> {
+        require_non_empty_service("tenant_id", tenant_id)?;
+        Ok(Self {
+            tenant_id: tenant_id.trim().to_string(),
+            organization_id: organization_id
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string),
+            viewer_user_id: viewer_user_id
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string),
+        })
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PointsBalance {
     pub available_points: i64,

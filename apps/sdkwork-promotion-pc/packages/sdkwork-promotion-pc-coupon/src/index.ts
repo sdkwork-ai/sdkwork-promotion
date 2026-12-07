@@ -9,3 +9,4 @@ export * from "./components/coupon-redeem-dialog.tsx";
 export * from "./components/coupon-stat-grid.tsx";
 export * from "./pages/CouponPage.tsx";
 export * from "./routes.ts";
+export * from "./campaign/index.ts";

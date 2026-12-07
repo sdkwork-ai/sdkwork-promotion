@@ -7,6 +7,8 @@ import { SdkworkCouponPage } from "@sdkwork/promotion-pc-coupon";
 import { SdkworkOfferPage } from "@sdkwork/promotion-pc-offer";
 import { SdkworkPricingPage } from "@sdkwork/promotion-pc-pricing";
 import { SdkworkPointsPage } from "@sdkwork/promotion-pc-points";
+import { PROMOTION_CAMPAIGN_ROUTE_PATH } from "@sdkwork/promotion-pc-coupon/campaign-path";
+import { PromotionCampaignRoute } from "./PromotionCampaignRoute";
 
 interface PromotionShellNavItem {
   readonly to: string;
@@ -57,6 +59,10 @@ function PromotionAppLayout() {
 export function PromotionAppShell() {
   return (
     <Routes>
+      {/* Public campaign landing page opened by a printed QR code. It owns its
+          own full-viewport layout, so it is mounted outside the coupon-centre
+          shell. */}
+      <Route path={PROMOTION_CAMPAIGN_ROUTE_PATH} element={<PromotionCampaignRoute />} />
       <Route element={<PromotionAppLayout />}>
         <Route index element={<Navigate to="/coupon" replace />} />
         <Route path="coupon" element={<SdkworkCouponPage />} />

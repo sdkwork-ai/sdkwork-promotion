@@ -33,7 +33,7 @@
     "/app/v3/api/promotions/codes/redemptions": {
       "post": {
         "description": "Create. Reads system. Writes ops_audit_log. File targets none.",
-        "operationId": "promotions.codes.redemptions.create",
+        "operationId": "codes.redemptions.create",
         "parameters": [],
         "requestBody": {
           "content": {
@@ -123,14 +123,13 @@
         ],
         "x-sdkwork-owner": "sdkwork-promotion",
         "x-sdkwork-api-authority": "sdkwork-promotion-app-api",
-        "x-sdkwork-api-surface": "app-api",
-        "x-sdkwork-permission": "commerce.promotions.codes.redemptions.access"
+        "x-sdkwork-api-surface": "app-api"
       }
     },
     "/app/v3/api/promotions/discount_applications": {
       "post": {
         "description": "Create. Reads system. Writes ops_audit_log. File targets none.",
-        "operationId": "promotions.discountApplications.create",
+        "operationId": "discountApplications.create",
         "parameters": [],
         "responses": {
           "201": {
@@ -209,14 +208,13 @@
         ],
         "x-sdkwork-owner": "sdkwork-promotion",
         "x-sdkwork-api-authority": "sdkwork-promotion-app-api",
-        "x-sdkwork-api-surface": "app-api",
-        "x-sdkwork-permission": "commerce.promotions.discountApplications.access"
+        "x-sdkwork-api-surface": "app-api"
       }
     },
     "/app/v3/api/promotions/discount_applications/reversals": {
       "post": {
         "description": "Create. Reads system. Writes ops_audit_log. File targets none.",
-        "operationId": "promotions.discountApplications.reversals.create",
+        "operationId": "discountApplications.reversals.create",
         "parameters": [],
         "responses": {
           "201": {
@@ -295,14 +293,13 @@
         ],
         "x-sdkwork-owner": "sdkwork-promotion",
         "x-sdkwork-api-authority": "sdkwork-promotion-app-api",
-        "x-sdkwork-api-surface": "app-api",
-        "x-sdkwork-permission": "commerce.promotions.discountApplications.reversals.access"
+        "x-sdkwork-api-surface": "app-api"
       }
     },
     "/app/v3/api/promotions/discount_applications/{applicationId}/releases": {
       "post": {
         "description": "Release. Reads system. Writes ops_audit_log. File targets none.",
-        "operationId": "promotions.discountApplications.releases.create",
+        "operationId": "discountApplications.releases.create",
         "parameters": [
           {
             "description": "Application id path parameter.",
@@ -391,14 +388,13 @@
         ],
         "x-sdkwork-owner": "sdkwork-promotion",
         "x-sdkwork-api-authority": "sdkwork-promotion-app-api",
-        "x-sdkwork-api-surface": "app-api",
-        "x-sdkwork-permission": "commerce.promotions.discountApplications.releases.access"
+        "x-sdkwork-api-surface": "app-api"
       }
     },
     "/app/v3/api/promotions/discount_applications/{applicationId}/rollback": {
       "post": {
         "description": "Rollback. Reads system. Writes ops_audit_log. File targets none.",
-        "operationId": "promotions.discountApplications.rollback",
+        "operationId": "discountApplications.rollback",
         "parameters": [
           {
             "description": "Application id path parameter.",
@@ -487,14 +483,13 @@
         ],
         "x-sdkwork-owner": "sdkwork-promotion",
         "x-sdkwork-api-authority": "sdkwork-promotion-app-api",
-        "x-sdkwork-api-surface": "app-api",
-        "x-sdkwork-permission": "commerce.promotions.discountApplications.access"
+        "x-sdkwork-api-surface": "app-api"
       }
     },
     "/app/v3/api/promotions/discount_applications/{applicationId}/settlements": {
       "post": {
         "description": "Settle. Reads system. Writes ops_audit_log. File targets none.",
-        "operationId": "promotions.discountApplications.settlements.create",
+        "operationId": "discountApplications.settlements.create",
         "parameters": [
           {
             "description": "Application id path parameter.",
@@ -583,14 +578,13 @@
         ],
         "x-sdkwork-owner": "sdkwork-promotion",
         "x-sdkwork-api-authority": "sdkwork-promotion-app-api",
-        "x-sdkwork-api-surface": "app-api",
-        "x-sdkwork-permission": "commerce.promotions.discountApplications.settlements.access"
+        "x-sdkwork-api-surface": "app-api"
       }
     },
     "/app/v3/api/promotions/offers": {
       "get": {
         "description": "List. Reads system. Writes none. File targets none.",
-        "operationId": "promotions.offers.list",
+        "operationId": "offers.list",
         "parameters": [],
         "responses": {
           "200": {
@@ -644,7 +638,12 @@
             "description": "Error response."
           }
         },
-        "security": [],
+        "security": [
+          {
+            "AccessToken": [],
+            "AuthToken": []
+          }
+        ],
         "summary": "List",
         "tags": [
           "promotions"
@@ -654,7 +653,7 @@
         "x-read-sources": [
           "system"
         ],
-        "x-route-scope": "public",
+        "x-route-scope": "console",
         "x-sdk-domain": "promotion",
         "x-sdkwork-domain": "promotion",
         "x-sdkwork-resource": "promotions.offers",
@@ -663,14 +662,13 @@
         "x-sdkwork-owner": "sdkwork-promotion",
         "x-sdkwork-api-authority": "sdkwork-promotion-app-api",
         "x-sdkwork-api-surface": "app-api",
-        "x-sdkwork-permission": "commerce.promotions.offers.access",
-        "x-sdkwork-auth-mode": "anonymous"
+        "x-sdkwork-auth-mode": "dual-token-or-anonymous"
       }
     },
     "/app/v3/api/promotions/offers/{offerId}": {
       "get": {
         "description": "Retrieve. Reads system. Writes none. File targets none.",
-        "operationId": "promotions.offers.retrieve",
+        "operationId": "offers.retrieve",
         "parameters": [
           {
             "description": "Offer id path parameter.",
@@ -734,7 +732,12 @@
             "description": "Error response."
           }
         },
-        "security": [],
+        "security": [
+          {
+            "AccessToken": [],
+            "AuthToken": []
+          }
+        ],
         "summary": "Retrieve",
         "tags": [
           "promotions"
@@ -744,7 +747,7 @@
         "x-read-sources": [
           "system"
         ],
-        "x-route-scope": "public",
+        "x-route-scope": "console",
         "x-sdk-domain": "promotion",
         "x-sdkwork-domain": "promotion",
         "x-sdkwork-resource": "promotions.offers",
@@ -753,14 +756,13 @@
         "x-sdkwork-owner": "sdkwork-promotion",
         "x-sdkwork-api-authority": "sdkwork-promotion-app-api",
         "x-sdkwork-api-surface": "app-api",
-        "x-sdkwork-permission": "commerce.promotions.offers.access",
-        "x-sdkwork-auth-mode": "anonymous"
+        "x-sdkwork-auth-mode": "dual-token-or-anonymous"
       }
     },
     "/app/v3/api/promotions/user_coupon_claims": {
       "post": {
         "description": "Create. Reads system. Writes ops_audit_log. File targets none.",
-        "operationId": "promotions.userCoupons.claims.create",
+        "operationId": "userCoupons.claims.create",
         "parameters": [],
         "responses": {
           "201": {
@@ -840,13 +842,22 @@
         "x-sdkwork-owner": "sdkwork-promotion",
         "x-sdkwork-api-authority": "sdkwork-promotion-app-api",
         "x-sdkwork-api-surface": "app-api",
-        "x-sdkwork-permission": "commerce.promotions.userCoupons.claims.access"
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromotionsUserCouponsClaimsCreateRequest"
+              }
+            }
+          },
+          "required": true
+        }
       }
     },
     "/app/v3/api/promotions/user_coupons": {
       "get": {
         "description": "List. Reads system. Writes none. File targets none.",
-        "operationId": "promotions.userCoupons.list",
+        "operationId": "userCoupons.list",
         "parameters": [],
         "responses": {
           "200": {
@@ -923,14 +934,13 @@
         "x-write-tables": [],
         "x-sdkwork-owner": "sdkwork-promotion",
         "x-sdkwork-api-authority": "sdkwork-promotion-app-api",
-        "x-sdkwork-api-surface": "app-api",
-        "x-sdkwork-permission": "commerce.promotions.userCoupons.access"
+        "x-sdkwork-api-surface": "app-api"
       }
     },
     "/app/v3/api/promotions/user_coupons/wallet": {
       "get": {
         "description": "List. Reads system. Writes none. File targets none.",
-        "operationId": "promotions.userCoupons.wallet.list",
+        "operationId": "userCoupons.wallet.list",
         "parameters": [],
         "responses": {
           "200": {
@@ -1007,14 +1017,13 @@
         "x-write-tables": [],
         "x-sdkwork-owner": "sdkwork-promotion",
         "x-sdkwork-api-authority": "sdkwork-promotion-app-api",
-        "x-sdkwork-api-surface": "app-api",
-        "x-sdkwork-permission": "commerce.promotions.userCoupons.wallet.access"
+        "x-sdkwork-api-surface": "app-api"
       }
     },
     "/app/v3/api/promotions/user_coupons/wallet/{userCouponId}": {
       "get": {
         "description": "Retrieve. Reads system. Writes none. File targets none.",
-        "operationId": "promotions.userCoupons.wallet.retrieve",
+        "operationId": "userCoupons.wallet.retrieve",
         "parameters": [
           {
             "description": "User coupon id path parameter.",
@@ -1101,14 +1110,13 @@
         "x-write-tables": [],
         "x-sdkwork-owner": "sdkwork-promotion",
         "x-sdkwork-api-authority": "sdkwork-promotion-app-api",
-        "x-sdkwork-api-surface": "app-api",
-        "x-sdkwork-permission": "commerce.promotions.userCoupons.wallet.access"
+        "x-sdkwork-api-surface": "app-api"
       }
     },
     "/app/v3/api/promotions/user_coupons/{userCouponId}": {
       "get": {
         "description": "Retrieve. Reads system. Writes none. File targets none.",
-        "operationId": "promotions.userCoupons.retrieve",
+        "operationId": "userCoupons.retrieve",
         "parameters": [
           {
             "description": "User coupon id path parameter.",
@@ -1195,14 +1203,13 @@
         "x-write-tables": [],
         "x-sdkwork-owner": "sdkwork-promotion",
         "x-sdkwork-api-authority": "sdkwork-promotion-app-api",
-        "x-sdkwork-api-surface": "app-api",
-        "x-sdkwork-permission": "commerce.promotions.userCoupons.access"
+        "x-sdkwork-api-surface": "app-api"
       }
     },
     "/app/v3/api/promotions/member_cards": {
       "get": {
         "description": "Member card operation.",
-        "operationId": "promotions.memberCards.list",
+        "operationId": "memberCards.list",
         "parameters": [],
         "responses": {
           "200": {
@@ -1241,7 +1248,6 @@
         "x-sdkwork-domain": "promotion",
         "x-sdkwork-resource": "promotions.memberCards",
         "x-sdkwork-api-surface": "app-api",
-        "x-sdkwork-permission": "commerce.promotions.memberCards.access",
         "tags": [
           "promotions"
         ],
@@ -1256,7 +1262,7 @@
     "/app/v3/api/promotions/member_cards/{cardId}": {
       "get": {
         "description": "Member card operation.",
-        "operationId": "promotions.memberCards.retrieve",
+        "operationId": "memberCards.retrieve",
         "parameters": [],
         "responses": {
           "200": {
@@ -1295,7 +1301,6 @@
         "x-sdkwork-domain": "promotion",
         "x-sdkwork-resource": "promotions.memberCards",
         "x-sdkwork-api-surface": "app-api",
-        "x-sdkwork-permission": "commerce.promotions.memberCards.access",
         "tags": [
           "promotions"
         ],
@@ -1310,7 +1315,7 @@
     "/app/v3/api/promotions/member_cards/{cardId}/consumptions": {
       "post": {
         "description": "Member card operation.",
-        "operationId": "promotions.memberCards.consumptions.create",
+        "operationId": "memberCards.consumptions.create",
         "parameters": [],
         "responses": {
           "201": {
@@ -1360,7 +1365,6 @@
         "x-sdkwork-domain": "promotion",
         "x-sdkwork-resource": "promotions.memberCards",
         "x-sdkwork-api-surface": "app-api",
-        "x-sdkwork-permission": "commerce.promotions.memberCards.access",
         "tags": [
           "promotions"
         ],
@@ -1375,7 +1379,7 @@
     "/app/v3/api/promotions/codes/redemptions/preview": {
       "post": {
         "description": "Preview promotion code redemption without consuming stock or recording.",
-        "operationId": "promotions.codes.redemptions.preview",
+        "operationId": "codes.redemptions.preview",
         "parameters": [],
         "requestBody": {
           "content": {
@@ -1425,7 +1429,6 @@
         "x-sdkwork-owner": "sdkwork-promotion",
         "x-sdkwork-api-authority": "sdkwork-promotion-app-api",
         "x-sdkwork-api-surface": "app-api",
-        "x-sdkwork-permission": "commerce.promotions.codes.redemptions.access",
         "tags": [
           "promotions"
         ],
@@ -1440,7 +1443,7 @@
     "/app/v3/api/wallet/exchange_rate": {
       "get": {
         "description": "List. Reads system. Writes none. File targets none.",
-        "operationId": "wallet.exchangeRate",
+        "operationId": "wallet.list",
         "parameters": [],
         "responses": {
           "200": {
@@ -1509,7 +1512,6 @@
         "x-sdkwork-api-surface": "app-api",
         "x-sdkwork-domain": "promotion",
         "x-sdkwork-owner": "sdkwork-promotion",
-        "x-sdkwork-permission": "commerce.promotions.wallet.exchangeRate.access",
         "x-sdkwork-resource": "wallet.exchangeRate",
         "x-source-file": "tools/bootstrap_frontend_contract_from_route_manifest.py",
         "x-write-tables": [],
@@ -1520,7 +1522,7 @@
     "/app/v3/api/wallet/points/exchanges/rules": {
       "get": {
         "description": "List. Reads system. Writes none. File targets none.",
-        "operationId": "points.exchangeRules",
+        "operationId": "points.list",
         "parameters": [],
         "responses": {
           "200": {
@@ -1589,7 +1591,6 @@
         "x-sdkwork-api-surface": "app-api",
         "x-sdkwork-domain": "promotion",
         "x-sdkwork-owner": "sdkwork-promotion",
-        "x-sdkwork-permission": "commerce.promotions.points.exchangeRules.access",
         "x-sdkwork-resource": "points.exchangeRules",
         "x-source-file": "tools/bootstrap_frontend_contract_from_route_manifest.py",
         "x-write-tables": [],
@@ -1600,7 +1601,7 @@
     "/app/v3/api/wallet/points": {
       "get": {
         "description": "List. Reads system. Writes none. File targets none.",
-        "operationId": "wallet.points.balance",
+        "operationId": "wallet.points.list",
         "parameters": [],
         "responses": {
           "200": {
@@ -1669,7 +1670,6 @@
         "x-sdkwork-api-surface": "app-api",
         "x-sdkwork-domain": "promotion",
         "x-sdkwork-owner": "sdkwork-promotion",
-        "x-sdkwork-permission": "commerce.promotions.wallet.points.access",
         "x-sdkwork-resource": "wallet.points",
         "x-source-file": "tools/bootstrap_frontend_contract_from_route_manifest.py",
         "x-write-tables": [],
@@ -1684,7 +1684,7 @@
     "/app/v3/api/wallet/points/history": {
       "get": {
         "description": "List. Reads system. Writes none. File targets none.",
-        "operationId": "wallet.points.history",
+        "operationId": "wallet.points.list",
         "parameters": [],
         "responses": {
           "200": {
@@ -1753,7 +1753,6 @@
         "x-sdkwork-api-surface": "app-api",
         "x-sdkwork-domain": "promotion",
         "x-sdkwork-owner": "sdkwork-promotion",
-        "x-sdkwork-permission": "commerce.promotions.wallet.points.history.access",
         "x-sdkwork-resource": "wallet.points.history",
         "x-source-file": "tools/bootstrap_frontend_contract_from_route_manifest.py",
         "x-write-tables": [],
@@ -1763,6 +1762,110 @@
             "AuthToken": []
           }
         ]
+      }
+    },
+    "/app/v3/api/promotions/campaigns/{campaignId}": {
+      "get": {
+        "description": "Retrieve. Reads campaign copy and the campaign's coupon offers. Writes none. File targets none.",
+        "operationId": "campaigns.retrieve",
+        "parameters": [
+          {
+            "description": "Campaign id path parameter.",
+            "in": "path",
+            "name": "campaignId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromotionsCampaignsRetrieveResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Error response."
+          }
+        },
+        "security": [
+          {
+            "AccessToken": [],
+            "AuthToken": []
+          }
+        ],
+        "summary": "Retrieve",
+        "tags": [
+          "promotions"
+        ],
+        "x-contract-kind": "read",
+        "x-file-targets": [],
+        "x-read-sources": [
+          "system"
+        ],
+        "x-route-scope": "console",
+        "x-sdk-domain": "promotion",
+        "x-sdkwork-domain": "promotion",
+        "x-sdkwork-resource": "promotions.campaigns",
+        "x-source-file": "tools/bootstrap_frontend_contract_from_route_manifest.py",
+        "x-write-tables": [],
+        "x-sdkwork-owner": "sdkwork-promotion",
+        "x-sdkwork-api-authority": "sdkwork-promotion-app-api",
+        "x-sdkwork-api-surface": "app-api",
+        "x-sdkwork-auth-mode": "dual-token-or-anonymous"
       }
     }
   },
@@ -1863,6 +1966,18 @@
           "type": {
             "format": "uri-reference",
             "type": "string"
+          },
+          "i18nKey": {
+            "type": "string",
+            "description": "Stable SDKWork message key a client can localize instead of rendering `detail` verbatim. Display metadata only; never used for control flow."
+          },
+          "locale": {
+            "type": "string",
+            "description": "BCP 47 locale the server rendered `detail` in. Display metadata only."
+          },
+          "operationId": {
+            "type": "string",
+            "description": "Operation that raised the problem, for example `redemptionAttempts.list`."
           }
         },
         "required": [
@@ -2521,6 +2636,56 @@
         ],
         "description": "Result schema exposed by Cloud Router.",
         "x-operation-id": "wallet.points.history"
+      },
+      "PromotionsCampaignsRetrieveResult": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SdkWorkApiResponse"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Object schema used by promotions campaigns retrieve result.",
+            "properties": {
+              "data": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/NoData"
+                  }
+                ],
+                "description": "No business data returned by this operation."
+              }
+            },
+            "required": [
+              "data"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Promotions campaigns retrieve result schema exposed by Cloud Router.",
+        "x-operation-id": "promotions.campaigns.retrieve"
+      },
+      "PromotionsUserCouponsClaimsCreateRequest": {
+        "additionalProperties": false,
+        "description": "Claim one promotion offer for the authenticated subject.",
+        "properties": {
+          "offerId": {
+            "description": "Promotion offer id to claim.",
+            "type": "string"
+          },
+          "requestNo": {
+            "description": "Optional idempotency request number supplied by the client.",
+            "type": "string"
+          },
+          "sourceType": {
+            "description": "Optional claim source, for example points_exchange.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "offerId"
+        ],
+        "type": "object",
+        "x-operation-id": "promotions.userCoupons.claims.create"
       }
     },
     "securitySchemes": {

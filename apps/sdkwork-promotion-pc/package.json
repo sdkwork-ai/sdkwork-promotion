@@ -22,6 +22,7 @@
   },
   "dependencies": {
     "@sdkwork/iam-credential-entry": "workspace:*",
+    "@sdkwork/promotion-app-sdk": "workspace:*",
     "@sdkwork/promotion-pc-core": "workspace:*",
     "@sdkwork/promotion-pc-shell": "workspace:*",
     "@sdkwork/promotion-pc-coupon": "workspace:*",
