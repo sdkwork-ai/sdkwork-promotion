@@ -237,7 +237,7 @@ export interface PromotionsCampaignsListParams {
   page?: number;
   pageSize?: number;
   q?: string;
-  status?: 'active' | 'disabled';
+  status?: 'draft' | 'scheduled' | 'active' | 'paused' | 'ended' | 'cancelled' | 'archived';
 }
 
 export class PromotionsCampaignsApi {

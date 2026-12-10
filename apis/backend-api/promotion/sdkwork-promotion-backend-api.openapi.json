@@ -443,7 +443,21 @@
             "$ref": "#/components/parameters/Search"
           },
           {
-            "$ref": "#/components/parameters/Status"
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "scheduled",
+                "active",
+                "paused",
+                "ended",
+                "cancelled",
+                "archived"
+              ]
+            }
           }
         ],
         "responses": {

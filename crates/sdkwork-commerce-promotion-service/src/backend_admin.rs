@@ -1211,6 +1211,9 @@ impl PromotionAdminService {
         scope: &PromotionAdminScope,
         query: &PromotionAdminListQuery,
     ) -> Result<PromotionAdminPage<PromotionCampaignItem>, CommerceServiceError> {
+        if let Some(status) = query.status.as_deref() {
+            validate_campaign_status(status)?;
+        }
         self.repository.list_campaigns(scope, query).await
     }
     pub async fn retrieve_campaign(
@@ -2129,6 +2132,19 @@ fn validate_status(status: &str) -> Result<(), CommerceServiceError> {
     } else {
         Err(CommerceServiceError::validation(
             "status must be 'active' or 'disabled'",
+        ))
+    }
+}
+
+fn validate_campaign_status(status: &str) -> Result<(), CommerceServiceError> {
+    if matches!(
+        status,
+        "draft" | "scheduled" | "active" | "paused" | "ended" | "cancelled" | "archived"
+    ) {
+        Ok(())
+    } else {
+        Err(CommerceServiceError::validation(
+            "status must be a promotion campaign lifecycle status",
         ))
     }
 }

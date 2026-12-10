@@ -39,16 +39,17 @@ pub(crate) async fn list_campaigns(
     let search = query.search_pattern();
     let (total_items, rows) = match pool {
         AdminPool::Postgres(pool) => {
-            let total = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM promotion_campaign WHERE tenant_id = $1 AND organization_id = $2 AND ($3 = '%%' OR LOWER(display_name) LIKE $3 OR LOWER(COALESCE(campaign_code, '')) LIKE $3 OR LOWER(campaign_no) LIKE $3)")
-                .bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).bind(&search)
+            let total = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM promotion_campaign WHERE tenant_id = $1 AND organization_id = $2 AND ($3 = '%%' OR LOWER(display_name) LIKE $3 OR LOWER(COALESCE(campaign_code, '')) LIKE $3 OR LOWER(campaign_no) LIKE $3) AND ($4 IS NULL OR status = $4)")
+                .bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).bind(&search).bind(query.status.as_deref())
                 .fetch_one(pool).await.map_err(|error| storage("list campaigns", error))?;
-            let sql = format!("SELECT {CAMPAIGN_COLUMNS} FROM promotion_campaign WHERE tenant_id = $1 AND organization_id = $2 AND ($3 = '%%' OR LOWER(display_name) LIKE $3 OR LOWER(COALESCE(campaign_code, '')) LIKE $3 OR LOWER(campaign_no) LIKE $3) ORDER BY created_at DESC LIMIT $4 OFFSET $5");
+            let sql = format!("SELECT {CAMPAIGN_COLUMNS} FROM promotion_campaign WHERE tenant_id = $1 AND organization_id = $2 AND ($3 = '%%' OR LOWER(display_name) LIKE $3 OR LOWER(COALESCE(campaign_code, '')) LIKE $3 OR LOWER(campaign_no) LIKE $3) AND ($6 IS NULL OR status = $6) ORDER BY created_at DESC LIMIT $4 OFFSET $5");
             let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(scope.tenant_id.to_string())
                 .bind(scope.organization_id.to_string())
                 .bind(&search)
                 .bind(query.page_size)
                 .bind(query.offset())
+                .bind(query.status.as_deref())
                 .fetch_all(pool)
                 .await
                 .map_err(|error| storage("list campaigns", error))?;
