@@ -52,6 +52,26 @@ export interface PromotionAdminListQuery {
   status?: 'active' | 'disabled';
 }
 
+/**
+ * Campaign lifecycle status accepted by the backend campaigns list
+ * (promotion backend validates the lifecycle enum since 1f936aa). The
+ * generic admin query above carries the active/disabled enablement filter
+ * used by offers/codes; campaigns have no `disabled` lifecycle value, so
+ * they get their own query shape instead of a lossy mapping.
+ */
+export type PromotionCampaignLifecycleStatus =
+  | 'draft'
+  | 'scheduled'
+  | 'active'
+  | 'paused'
+  | 'ended'
+  | 'cancelled'
+  | 'archived';
+
+export interface PromotionCampaignAdminListQuery extends Omit<PromotionAdminListQuery, 'status'> {
+  status?: PromotionCampaignLifecycleStatus;
+}
+
 export interface PromotionAdminPage<T> {
   items: T[];
   page: number;
@@ -62,7 +82,7 @@ export interface PromotionAdminPage<T> {
 
 export interface SdkworkPromotionBackendService {
   getOverview(): Promise<PromotionOverview>;
-  listCampaigns(query?: PromotionAdminListQuery): Promise<PromotionAdminPage<PromotionCampaign>>;
+  listCampaigns(query?: PromotionCampaignAdminListQuery): Promise<PromotionAdminPage<PromotionCampaign>>;
   getCampaign(campaignId: string): Promise<PromotionCampaign>;
   createCampaign(input: PromotionCampaignRequest): Promise<PromotionCampaign>;
   updateCampaign(campaignId: string, input: PromotionCampaignRequest): Promise<PromotionCampaign>;
@@ -125,7 +145,20 @@ export function createSdkworkPromotionBackendService(
 
   return {
     getOverview: () => client.promotions.overview.retrieve(),
-    listCampaigns: (query) => list<PromotionCampaign>((params) => client.promotions.campaigns.list(params), query),
+    listCampaigns: async (query = {}) => {
+      const page = query.page ?? 1;
+      const pageSize = query.pageSize ?? 20;
+      return unwrapPromotionPage<PromotionCampaign>(
+        await client.promotions.campaigns.list({
+          page,
+          pageSize,
+          q: query.q?.trim() || undefined,
+          status: query.status,
+        }),
+        page,
+        pageSize,
+      );
+    },
     getCampaign: (campaignId) => client.promotions.campaigns.retrieve(campaignId),
     createCampaign: (input) => client.promotions.campaigns.create(input),
     updateCampaign: (campaignId, input) => client.promotions.campaigns.update(campaignId, input),
