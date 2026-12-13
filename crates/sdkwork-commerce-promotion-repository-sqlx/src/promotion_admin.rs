@@ -24,7 +24,7 @@ SELECT
     COALESCE((SELECT SUM(claimed_quantity) FROM promotion_coupon_stock WHERE tenant_id = $1 AND organization_id = $2), 0)::BIGINT AS claimed_coupons,
     COALESCE((SELECT SUM(redeemed_quantity) FROM promotion_coupon_stock WHERE tenant_id = $1 AND organization_id = $2), 0)::BIGINT AS redeemed_coupons,
     COALESCE((SELECT COUNT(*) FROM promotion_code WHERE tenant_id = $1 AND organization_id = $2 AND status = 'active'), 0)::BIGINT AS active_codes,
-    COALESCE((SELECT COUNT(*) FROM promotion_discount_application WHERE tenant_id = $1 AND organization_id = $2), 0)::BIGINT AS discount_applications
+    COALESCE((SELECT COUNT(*) FROM promotion_discount_application WHERE tenant_id = $1 AND organization_id = $2), 0)::BIGINT AS discount_application_count
 FROM promotion_offer
 WHERE tenant_id = $1 AND organization_id = $2
 "#;
@@ -787,7 +787,7 @@ async fn retrieve_overview(
         claimed_coupons: row.i64("claimed_coupons")?,
         redeemed_coupons: row.i64("redeemed_coupons")?,
         active_codes: row.i64("active_codes")?,
-        discount_applications: row.i64("discount_applications")?,
+        discount_application_count: row.i64("discount_application_count")?,
     })
 }
 

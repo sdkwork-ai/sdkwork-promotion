@@ -80,7 +80,7 @@ impl PromotionAdminRepositoryPort for RecordingPromotionAdminRepository {
                 claimed_coupons: 15,
                 redeemed_coupons: 5,
                 active_codes: 4,
-                discount_applications: 6,
+                discount_application_count: 6,
             })
         })
     }

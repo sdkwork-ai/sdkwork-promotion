@@ -2724,7 +2724,7 @@ fn map_ledger(row: ManagementRow) -> Result<PromotionCouponLedgerItem, CommerceS
             .map(|value| value.to_string()),
         direction: row.string("direction")?,
         quantity_delta: row.i64("quantity_delta")?,
-        balance_after: row.i64("balance_after")?,
+        balance_after_quantity: row.i64("balance_after")?,
         business_type: row.string("business_type")?,
         business_no: row.string("business_no")?,
         created_at: row.string("created_at")?,

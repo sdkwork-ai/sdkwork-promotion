@@ -6,5 +6,5 @@ export interface PromotionOverview {
   claimedCoupons: string;
   redeemedCoupons: string;
   activeCodes: string;
-  discountApplications: string;
+  discountApplicationCount: string;
 }

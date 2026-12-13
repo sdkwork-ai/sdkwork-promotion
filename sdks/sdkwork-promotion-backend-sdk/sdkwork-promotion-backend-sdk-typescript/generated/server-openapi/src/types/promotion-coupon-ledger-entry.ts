@@ -6,7 +6,7 @@ export interface PromotionCouponLedgerEntry {
   subjectId?: string | null;
   direction: string;
   quantityDelta: string;
-  balanceAfter: string;
+  balanceAfterQuantity: string;
   businessType: string;
   businessNo: string;
   createdAt: string;

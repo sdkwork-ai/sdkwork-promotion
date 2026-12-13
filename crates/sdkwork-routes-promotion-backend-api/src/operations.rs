@@ -272,7 +272,7 @@ struct OverviewResponse {
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
     active_codes: i64,
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
-    discount_applications: i64,
+    discount_application_count: i64,
 }
 impl From<PromotionOverview> for OverviewResponse {
     fn from(v: PromotionOverview) -> Self {
@@ -284,7 +284,7 @@ impl From<PromotionOverview> for OverviewResponse {
             claimed_coupons: v.claimed_coupons,
             redeemed_coupons: v.redeemed_coupons,
             active_codes: v.active_codes,
-            discount_applications: v.discount_applications,
+            discount_application_count: v.discount_application_count,
         }
     }
 }
@@ -1012,7 +1012,7 @@ struct LedgerResponse {
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
     quantity_delta: i64,
     #[serde(with = "sdkwork_utils_rust::serde_int64")]
-    balance_after: i64,
+    balance_after_quantity: i64,
     business_type: String,
     business_no: String,
     created_at: String,
@@ -1027,7 +1027,7 @@ impl From<PromotionCouponLedgerItem> for LedgerResponse {
             subject_id: v.subject_id,
             direction: v.direction,
             quantity_delta: v.quantity_delta,
-            balance_after: v.balance_after,
+            balance_after_quantity: v.balance_after_quantity,
             business_type: v.business_type,
             business_no: v.business_no,
             created_at: v.created_at,

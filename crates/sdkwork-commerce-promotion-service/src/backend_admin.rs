@@ -367,7 +367,7 @@ pub struct PromotionOverview {
     pub claimed_coupons: i64,
     pub redeemed_coupons: i64,
     pub active_codes: i64,
-    pub discount_applications: i64,
+    pub discount_application_count: i64,
 }
 
 // ---------------------------------------------------------------------------
@@ -880,7 +880,7 @@ pub struct PromotionCouponLedgerItem {
     pub subject_id: Option<String>,
     pub direction: String,
     pub quantity_delta: i64,
-    pub balance_after: i64,
+    pub balance_after_quantity: i64,
     pub business_type: String,
     pub business_no: String,
     pub created_at: String,

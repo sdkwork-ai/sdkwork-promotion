@@ -2032,7 +2032,7 @@
           "claimedCoupons",
           "redeemedCoupons",
           "activeCodes",
-          "discountApplications"
+          "discountApplicationCount"
         ],
         "properties": {
           "activeOffers": {
@@ -2077,7 +2077,7 @@
             "pattern": "^-?[0-9]+$",
             "x-sdkwork-int64-string": true
           },
-          "discountApplications": {
+          "discountApplicationCount": {
             "type": "string",
             "format": "int64",
             "pattern": "^-?[0-9]+$",
@@ -3840,7 +3840,7 @@
           "offerId",
           "direction",
           "quantityDelta",
-          "balanceAfter",
+          "balanceAfterQuantity",
           "businessType",
           "businessNo",
           "createdAt"
@@ -3876,7 +3876,7 @@
             "pattern": "^-?[0-9]+$",
             "x-sdkwork-int64-string": true
           },
-          "balanceAfter": {
+          "balanceAfterQuantity": {
             "type": "string",
             "format": "int64",
             "pattern": "^-?[0-9]+$",
