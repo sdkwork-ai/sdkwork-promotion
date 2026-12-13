@@ -14,6 +14,7 @@ path = "src/lib.rs"
 
 [dependencies]
 sdkwork_contract_service.workspace = true
+sdkwork_database_id.workspace = true
 sdkwork_commerce_promotion_service.workspace = true
 sdkwork-utils-rust.workspace = true
 serde = { workspace = true }

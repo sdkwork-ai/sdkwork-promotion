@@ -19,8 +19,10 @@ use sdkwork_commerce_promotion_service::{
     USER_COUPON_REVEAL_AUDIT_ACTION, USER_COUPON_VOID_AUDIT_ACTION,
 };
 use sdkwork_contract_service::CommerceServiceError;
+use sdkwork_database_id::SnowflakeIdGenerator;
 use sdkwork_utils_rust::uuid;
 use sqlx::{PgPool, Row};
+use std::sync::OnceLock;
 use uuid::Uuid;
 
 use crate::code_identity::code_identity;
@@ -60,7 +62,7 @@ pub(crate) async fn list_campaigns(
                     .collect::<Vec<_>>(),
             )
         }
-};
+    };
     Ok(PromotionAdminPage {
         items: rows
             .into_iter()
@@ -87,7 +89,7 @@ pub(crate) async fn retrieve_campaign(
                 .map_err(|error| storage("retrieve campaign", error))?
                 .map(ManagementRow::Postgres)
         }
-};
+    };
     row.map(map_campaign).transpose()
 }
 
@@ -106,7 +108,7 @@ pub(crate) async fn create_campaign(
                 .bind(id.as_str()).bind(uuid).bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).bind(campaign_no).bind(trimmed(&input.campaign_code)).bind(input.display_name.trim()).bind(trimmed(&input.description)).bind(input.channel_scope.trim()).bind(input.audience_scope.trim()).bind(input.starts_at.trim()).bind(trimmed(&input.ends_at)).bind(input.status.trim()).bind(actor_id.to_string())
                 .execute(pool).await.map_err(|error| storage("create campaign", error))?;
         }
-}
+    }
     retrieve_campaign(pool, scope, id)
         .await?
         .ok_or_else(|| CommerceServiceError::storage("created campaign was not found"))
@@ -204,7 +206,7 @@ pub(crate) async fn create_offer(
             )
             .await?
         }
-}
+    }
     retrieve_offer(pool, scope, offer_id)
         .await?
         .ok_or_else(|| CommerceServiceError::storage("created offer was not found"))
@@ -230,7 +232,7 @@ pub(crate) async fn update_offer(
             )
             .await?
         }
-};
+    };
     if !affected {
         return Ok(None);
     }
@@ -518,9 +520,16 @@ async fn insert_offer_version_postgres(
     input: &PromotionOfferInput,
 ) -> Result<(), CommerceServiceError> {
     let rule_json = serialize_admin_coupon_benefit(input.coupon_benefit.as_ref())?;
-    let (benefit_kind, benefit_grant_amount, benefit_bonus_amount, benefit_grant_points,
-         benefit_period, benefit_duration_days, benefit_daily_quota, benefit_total_quota) =
-        benefit_column_values(input.coupon_benefit.as_ref());
+    let (
+        benefit_kind,
+        benefit_grant_amount,
+        benefit_bonus_amount,
+        benefit_grant_points,
+        benefit_period,
+        benefit_duration_days,
+        benefit_daily_quota,
+        benefit_total_quota,
+    ) = benefit_column_values(input.coupon_benefit.as_ref());
     sqlx::query("INSERT INTO promotion_offer_version (id,uuid,tenant_id,offer_id,version_no,discount_type,discount_value,minimum_amount,maximum_discount_amount,maximum_quantity_per_order,currency_code,rule_json,stack_rule_json,benefit_kind,benefit_grant_amount,benefit_bonus_amount,benefit_grant_points,benefit_period,benefit_duration_days,benefit_daily_quota,benefit_total_quota,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,1,$10,$11,NULL,$12,$13,$14,$15,$16,$17,$18,$19,TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'),TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))")
         .bind(version_id.to_string()).bind(uuid).bind(tenant_id).bind(offer_id.to_string()).bind(version_no)
         // The validation normalizes the closed set to upper case; store the
@@ -618,7 +627,7 @@ async fn retrieve_stock(
                 .map_err(|error| storage("retrieve stock", error))?
                 .map(ManagementRow::Postgres)
         }
-};
+    };
     row.map(map_stock).transpose()
 }
 
@@ -650,7 +659,7 @@ pub(crate) async fn list_code_batches(
                     .collect::<Vec<_>>(),
             )
         }
-};
+    };
     Ok(PromotionAdminPage {
         items: rows
             .into_iter()
@@ -685,7 +694,7 @@ pub(crate) async fn create_code_batch(
             )
             .await?
         }
-}
+    }
     retrieve_code_batch(pool, scope, batch_id)
         .await?
         .ok_or_else(|| CommerceServiceError::storage("created code batch was not found"))
@@ -789,7 +798,10 @@ async fn create_code_batch_postgres(
             .map(|code| code.trim().chars().count())
             .max()
             .unwrap_or(0);
-        (i32::try_from(longest).unwrap_or(input.code_length), String::new())
+        (
+            i32::try_from(longest).unwrap_or(input.code_length),
+            String::new(),
+        )
     };
     sqlx::query("INSERT INTO promotion_code_batch (id,uuid,tenant_id,organization_id,stock_id,offer_id,offer_version_id,batch_no,code_type,requested_quantity,generated_quantity,code_length,code_prefix,starts_at,expires_at,status,idempotency_key,created_by,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,$11,$12,$13,$14,'generating',$15,$16,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)").bind(batch_id.to_string()).bind(batch_uuid).bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).bind(input.stock_id.to_string()).bind(offer_id.to_string()).bind(version_id.to_string()).bind(batch_no).bind(input.code_type.trim()).bind(input.quantity).bind(batch_code_length).bind(batch_code_prefix).bind(starts_at.as_deref()).bind(expires_at.as_deref()).bind(input.idempotency_key.trim()).bind(actor_id.to_string()).execute(&mut *tx).await.map_err(|error|storage("create code batch",error))?;
     let custom_codes: Vec<&String> = input.custom_codes.iter().collect();
@@ -921,9 +933,9 @@ fn optional_epoch(value: Option<&str>) -> Option<i64> {
 
 /// Maps a duplicate-code unique violation to a conflict the admin can act on.
 fn code_insert_error(error: sqlx::Error) -> CommerceServiceError {
-    let duplicate = error.as_database_error().is_some_and(|database_error| {
-        database_error.code().as_deref() == Some("23505")
-    });
+    let duplicate = error
+        .as_database_error()
+        .is_some_and(|database_error| database_error.code().as_deref() == Some("23505"));
     if duplicate {
         CommerceServiceError::conflict(
             "promotion code already exists in this tenant; custom codes must be unique",
@@ -968,7 +980,7 @@ async fn retrieve_code_batch(
                 .map_err(|error| storage("retrieve code batch", error))?
                 .map(ManagementRow::Postgres)
         }
-};
+    };
     row.map(map_code_batch).transpose()
 }
 
@@ -999,7 +1011,7 @@ pub(crate) async fn list_distribution_tasks(
                     .collect::<Vec<_>>(),
             )
         }
-};
+    };
     Ok(PromotionAdminPage {
         items: rows
             .into_iter()
@@ -1034,7 +1046,7 @@ pub(crate) async fn create_distribution_task(
             )
             .await?
         }
-}
+    }
     retrieve_distribution_task(pool, scope, task_id)
         .await?
         .ok_or_else(|| CommerceServiceError::storage("created distribution task was not found"))
@@ -1256,7 +1268,7 @@ async fn retrieve_distribution_task(
                 .map_err(|error| storage("retrieve distribution task", error))?
                 .map(ManagementRow::Postgres)
         }
-};
+    };
     row.map(map_distribution_task).transpose()
 }
 
@@ -1288,7 +1300,7 @@ pub(crate) async fn list_user_coupons(
                     .collect::<Vec<_>>(),
             )
         }
-};
+    };
     Ok(PromotionAdminPage {
         items: rows
             .into_iter()
@@ -1325,7 +1337,7 @@ pub(crate) async fn list_coupon_ledger(
                     .collect::<Vec<_>>(),
             )
         }
-};
+    };
     Ok(PromotionAdminPage {
         items: rows.into_iter().map(map_ledger).collect::<Result<_, _>>()?,
         total_items,
@@ -2170,9 +2182,7 @@ pub(crate) async fn release_discount_application(
 /// representation to `*_minor`: `money_cents` owns the decimal-to-minor parse
 /// (it rejects signs, exponents and more than two fractional digits), and the
 /// result is used verbatim for the budget transfer and the ledger row.
-fn application_amount_minor(
-    row: &sqlx::postgres::PgRow,
-) -> Result<i64, CommerceServiceError> {
+fn application_amount_minor(row: &sqlx::postgres::PgRow) -> Result<i64, CommerceServiceError> {
     let amount = row
         .try_get::<String, _>("discount_amount")
         .map_err(|error| decode("discount_amount", error))?;
@@ -2215,9 +2225,7 @@ async fn transfer_reserved_budget(
         .await
         .map_err(|error| storage("move promotion budget reservation", error))?
         .ok_or_else(|| {
-            CommerceServiceError::conflict(
-                "promotion discount budget reservation is not available",
-            )
+            CommerceServiceError::conflict("promotion discount budget reservation is not available")
         })?;
     Ok(BudgetBalances {
         available_minor: row
@@ -2283,9 +2291,7 @@ async fn insert_budget_ledger_entry(
 
 /// Canonical server-form timestamp for a lifecycle mutation.
 fn now_string() -> String {
-    Utc::now()
-        .format("%Y-%m-%d %H:%M:%S")
-        .to_string()
+    Utc::now().format("%Y-%m-%d %H:%M:%S").to_string()
 }
 
 /// Persists one audit-evidence row for an audited mutation.
@@ -2550,35 +2556,30 @@ impl ManagementRow {
     fn i32(&self, name: &str) -> Result<i32, CommerceServiceError> {
         match self {
             Self::Postgres(row) => row.try_get(name),
-
         }
         .map_err(|error| decode(name, error))
     }
     fn i64(&self, name: &str) -> Result<i64, CommerceServiceError> {
         match self {
             Self::Postgres(row) => row.try_get(name),
-
         }
         .map_err(|error| decode(name, error))
     }
     fn string(&self, name: &str) -> Result<String, CommerceServiceError> {
         match self {
             Self::Postgres(row) => row.try_get(name),
-
         }
         .map_err(|error| decode(name, error))
     }
     fn optional_string(&self, name: &str) -> Result<Option<String>, CommerceServiceError> {
         match self {
             Self::Postgres(row) => row.try_get(name),
-
         }
         .map_err(|error| decode(name, error))
     }
     fn optional_i64(&self, name: &str) -> Result<Option<i64>, CommerceServiceError> {
         match self {
             Self::Postgres(row) => row.try_get(name),
-
         }
         .map_err(|error| decode(name, error))
     }
@@ -2754,8 +2755,29 @@ fn map_redemption_attempt(
 }
 
 fn generated_id() -> String {
-    let value = (Uuid::new_v4().as_u128() & 0x7fff_ffff_ffff_ffff) as i64;
-    if value == 0 { 1 } else { value }.to_string()
+    // Snowflake entity ids (SUBJECT_ID_SPEC): the previous masked-UUID
+    // minting produced random non-sortable values outside the snowflake
+    // space. Node id from SDKWORK_PROMOTION_SNOWFLAKE_NODE_ID
+    // (0..=1023), distinct per process when replicas share one database.
+    // Human reference codes (campaign/offer numbers) still use
+    // `reference()` below and are unaffected.
+    static GENERATOR: OnceLock<SnowflakeIdGenerator> = OnceLock::new();
+    let generator = GENERATOR.get_or_init(|| {
+        let node_id = std::env::var("SDKWORK_PROMOTION_SNOWFLAKE_NODE_ID")
+            .ok()
+            .and_then(|value| value.trim().parse::<u16>().ok())
+            .filter(|node_id| *node_id <= 1023)
+            .unwrap_or(13);
+        SnowflakeIdGenerator::new(node_id)
+            .expect("promotion snowflake node id must be valid (0..=1023)")
+    });
+    loop {
+        match generator.generate() {
+            Ok(id) if id > 0 => return id.to_string(),
+            Ok(_) => continue,
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(1)),
+        }
+    }
 }
 
 fn reference(prefix: &str) -> String {
@@ -2783,7 +2805,8 @@ fn normalized_custom_code(code: &str) -> Result<String, CommerceServiceError> {
     Ok(normalized)
 }
 
-fn generated_code(prefix: &str, length: i32) -> Result<String, CommerceServiceError> {    let prefix = prefix.trim().to_ascii_uppercase();
+fn generated_code(prefix: &str, length: i32) -> Result<String, CommerceServiceError> {
+    let prefix = prefix.trim().to_ascii_uppercase();
     if !prefix.chars().all(|value| value.is_ascii_alphanumeric()) || prefix.len() >= length as usize
     {
         return Err(CommerceServiceError::validation(
@@ -3274,11 +3297,12 @@ mod tests {
         let folded_0005 = &baseline[folded_0005_start..folded_0006_start];
         assert_eq!(added_columns(folded_0005), expected);
         assert!(baseline.contains("promotion_user_coupon ADD COLUMN IF NOT EXISTS voided_at TEXT"));
-        assert!(
-            baseline.contains("promotion_user_coupon ADD COLUMN IF NOT EXISTS void_reason VARCHAR(256)")
-        );
+        assert!(baseline
+            .contains("promotion_user_coupon ADD COLUMN IF NOT EXISTS void_reason VARCHAR(256)"));
         assert!(baseline.contains("promotion_code ADD COLUMN IF NOT EXISTS voided_at TEXT"));
-        assert!(baseline.contains("promotion_code ADD COLUMN IF NOT EXISTS void_reason VARCHAR(256)"));
+        assert!(
+            baseline.contains("promotion_code ADD COLUMN IF NOT EXISTS void_reason VARCHAR(256)")
+        );
         // The sweep indexes the expiry scan needs. The existing indexes all
         // lead with `tenant_id`/`owner_user_id`, so none serves `status`+window.
         assert!(baseline
@@ -3437,7 +3461,10 @@ mod tests {
                 body.contains("tenant_id=$2 AND organization_id=$3"),
                 "{marker} must scope the row by tenant and organization"
             );
-            assert!(body.contains(decision), "{marker} must reuse the pure decision");
+            assert!(
+                body.contains(decision),
+                "{marker} must reuse the pure decision"
+            );
         }
 
         // Settle moves reserved→used, release reserved→available; both through
@@ -3446,7 +3473,11 @@ mod tests {
             "pub(crate) async fn settle_discount_application",
             "pub(crate) async fn release_discount_application",
         ] {
-            let body = section(source, marker, "\n/// Converts the application's stored decimal-major");
+            let body = section(
+                source,
+                marker,
+                "\n/// Converts the application's stored decimal-major",
+            );
             assert!(body.contains("transfer_reserved_budget("));
             assert!(body.contains("insert_budget_ledger_entry("));
         }
@@ -3483,7 +3514,11 @@ mod tests {
             "async fn insert_budget_ledger_entry",
         );
         assert!(transfer.contains("reserved_amount_minor >= $1"));
-        let ledger = section(source, "async fn insert_budget_ledger_entry", "fn now_string");
+        let ledger = section(
+            source,
+            "async fn insert_budget_ledger_entry",
+            "fn now_string",
+        );
         assert!(ledger.contains("INSERT INTO promotion_budget_ledger_entry"));
         assert!(ledger.contains("transfer.direction()"));
         assert!(ledger.contains("balances.available_minor"));
@@ -3650,9 +3685,9 @@ mod tests {
             let (Some(name), Some(kind)) = (tokens.next(), tokens.next()) else {
                 continue;
             };
-            let lower_snake = name
-                .chars()
-                .all(|character| character.is_ascii_lowercase() || character == '_' || character.is_ascii_digit());
+            let lower_snake = name.chars().all(|character| {
+                character.is_ascii_lowercase() || character == '_' || character.is_ascii_digit()
+            });
             let typed = kind.chars().any(|character| character.is_ascii_uppercase());
             if lower_snake && typed {
                 columns.push(name.trim_end_matches(',').to_owned());
@@ -3907,7 +3942,10 @@ mod tests {
         for code in ["3C76A1B2C3D44E21", "WELCOME2026", "A1-_", "AB12CD34"] {
             let masked = mask_code(code);
             assert_ne!(masked, code, "mask of {code:?} must differ from the code");
-            assert!(masked.contains("****"), "mask of {code:?} must hide characters");
+            assert!(
+                masked.contains("****"),
+                "mask of {code:?} must hide characters"
+            );
         }
         assert_eq!(mask_code("3C76A1B2C3D44E21"), "3C76****4E21");
         assert_eq!(mask_code("WELCOME2026"), "WELC****2026");
@@ -3990,8 +4028,9 @@ mod tests {
 
         // No table is added by the reissue slice, so the contract registries
         // (schema.yaml / table-registry.json) need no change.
-        assert!(baseline
-            .contains("ALTER TABLE promotion_audit_event DROP CONSTRAINT IF EXISTS chk_pae_action;"));
+        assert!(baseline.contains(
+            "ALTER TABLE promotion_audit_event DROP CONSTRAINT IF EXISTS chk_pae_action;"
+        ));
         assert!(!baseline.contains("CREATE TABLE IF NOT EXISTS promotion_code_reissue"));
     }
 
