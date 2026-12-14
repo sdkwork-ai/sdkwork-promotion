@@ -18,7 +18,6 @@
     "@sdkwork/promotion-pc-pricing": "workspace:*",
     "@sdkwork/promotion-pc-points": "workspace:*",
     "@sdkwork/promotion-service": "workspace:*",
-    "react": "catalog:",
     "react-router-dom": "catalog:"
   },
   "peerDependencies": {

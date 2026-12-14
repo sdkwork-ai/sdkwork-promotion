@@ -43,10 +43,21 @@ packages:
   - "../sdkwork-search/apps/sdkwork-search-common/packages/sdkwork-search-contracts"
   - "../sdkwork-search/apps/sdkwork-search-pc/packages/sdkwork-search-pc-react"
   - "../sdkwork-ui/sdkwork-ui-mobile-react"
+  - "../sdkwork-appbase/packages/common/foundation/sdkwork-appbase-component-core"
+  - "../sdkwork-iam/apps/sdkwork-iam-common/packages/sdkwork-iam-desktop-auth"
+  - "../sdkwork-drive/apps/sdkwork-drive-common/packages/sdkwork-drive-upload-image-core"
+  - "../sdkwork-drive/sdks/sdkwork-drive-app-sdk/sdkwork-drive-app-sdk-typescript"
+  - "../sdkwork-drive/apps/sdkwork-drive-pc/packages/sdkwork-drive-pc-upload-image"
+  - "../sdkwork-iam/apps/sdkwork-iam-common/packages/sdkwork-iam-enterprise-certification-core"
+  - "../sdkwork-iam/apps/sdkwork-iam-common/packages/sdkwork-iam-invite-core"
+  - "../sdkwork-agents/apps/sdkwork-agents-pc/packages/sdkwork-agents-pc-agent-selector"
+  - "../sdkwork-membership/apps/sdkwork-membership-pc/packages/sdkwork-membership-pc-core"
+  - "../sdkwork-payment/apps/sdkwork-payment-pc/packages/sdkwork-payment-pc-core"
+  - "../sdkwork-app-topology"
 
 catalog:
-  react: ^19.2.8
-  react-dom: ^19.2.8
+  react: ^19.3.1
+  react-dom: ^19.3.1
   "@types/react": ^19.2.14
   "@types/react-dom": ^19.2.3
   typescript: ^6.0.2

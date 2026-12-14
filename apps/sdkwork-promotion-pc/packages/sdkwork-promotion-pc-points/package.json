@@ -26,9 +26,7 @@
     "@sdkwork/membership-service": "workspace:*",
     "@sdkwork/promotion-pc-core": "workspace:*",
     "@sdkwork/promotion-service": "workspace:*",
-    "lucide-react": "^1.7.0",
-    "react": "catalog:",
-    "react-dom": "catalog:"
+    "lucide-react": "^1.7.0"
   },
   "devDependencies": {
     "@sdkwork/ui-pc-react": "workspace:*",
