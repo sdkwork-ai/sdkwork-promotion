@@ -1,5 +1,6 @@
 pub mod backend_admin;
 pub mod commands;
+pub mod code_bulk;
 pub mod domain;
 pub mod ports;
 pub mod queries;
@@ -10,6 +11,7 @@ pub mod validation;
 
 pub use backend_admin::*;
 pub use commands::*;
+pub use code_bulk::*;
 pub use domain::*;
 pub use ports::*;
 pub use queries::*;

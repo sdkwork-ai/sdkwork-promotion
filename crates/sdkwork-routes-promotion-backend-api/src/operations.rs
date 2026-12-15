@@ -8,6 +8,7 @@ use sdkwork_commerce_promotion_service::{
     PromotionAdminListQuery, PromotionAdminPage, PromotionAdminService,
     PromotionAdminUserCouponItem, PromotionCampaignInput, PromotionCampaignItem,
     PromotionCodeBatchDisableItem, PromotionCodeBatchInput, PromotionCodeBatchItem,
+    PromotionCodeBulkInput, PromotionCodeBulkOutcome, CodeBulkAction,
     PromotionCodeDisableItem, PromotionCodeExportItem, PromotionCodeItem, PromotionCodeReissueItem,
     PromotionCodeRevealItem, PromotionCouponBenefit, PromotionCouponLedgerItem,
     PromotionCouponStockInput, PromotionCouponStockItem, PromotionDiscountApplicationItem,
@@ -46,6 +47,8 @@ struct ListParams {
     q: Option<String>,
     status: Option<String>,
     code_batch_id: Option<i64>,
+    batch_no: Option<String>,
+    offer_id: Option<i64>,
     stock_id: Option<i64>,
     /// Discount-application filter: promotion code id (TEXT, never numeric).
     code_id: Option<String>,
@@ -215,6 +218,24 @@ struct UpdateStatusRequest {
 #[serde(rename_all = "camelCase")]
 struct StopLossReasonRequest {
     reason: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CodeBulkRequest {
+    code_ids: Vec<String>,
+    action: String,
+    reason: String,
+}
+
+impl CodeBulkRequest {
+    fn into_input(self) -> Result<PromotionCodeBulkInput, CommerceServiceError> {
+        let action = match self.action.as_str() {
+            "disable" => CodeBulkAction::Disable,
+            _ => return Err(CommerceServiceError::validation("unsupported bulk action")),
+        };
+        Ok(PromotionCodeBulkInput { code_ids: self.code_ids, action, reason: self.reason })
+    }
 }
 
 /// Body of a code reissue.
@@ -815,6 +836,53 @@ impl From<PromotionCodeDisableItem> for CodeDisableResponse {
     }
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CodeBulkItemResponse {
+    code_id: String,
+    status: String,
+    code_masked: String,
+    code_last4: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CodeBulkResponse {
+    items: Vec<CodeBulkItemResponse>,
+    rejected_ids: Vec<String>,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    disabled_count: i64,
+    #[serde(with = "sdkwork_utils_rust::serde_int64")]
+    skipped_count: i64,
+}
+
+impl CodeBulkResponse {
+    fn from_outcome(v: PromotionCodeBulkOutcome, masks: Vec<String>) -> Self {
+        let mut items = Vec::with_capacity(masks.len());
+        let mut rejected_ids = v.rejected_ids;
+        for value in masks {
+            let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str::<serde_json::Value>(&value) else { continue; };
+            let Some(id) = fields.get("id").and_then(serde_json::Value::as_str).map(str::to_owned) else { continue; };
+            let Some(item) = v.items.iter().find(|item| item.code_id == id) else { continue; };
+            match fields.remove("promotion_code") {
+                Some(serde_json::Value::String(code)) => {
+                    let display = CodeBulkItemResponse {
+                        code_last4: promotion_code_last4(&code), code_masked: mask_promotion_code(&code),
+                        code_id: item.code_id.clone(), status: item.status.clone(),
+                    };
+                    items.push(display);
+                }
+                _ => rejected_ids.push(item.code_id.clone()),
+            }
+        }
+        let disabled_count = items.iter().filter(|item| item.status == "disabled").count() as i64;
+        // skippedCount describes matched targets (including already-disabled ones),
+        // not ids that were missing and reported separately in rejectedIds.
+        let skipped_count = items.len() as i64 - disabled_count;
+        Self { items, rejected_ids, disabled_count, skipped_count }
+    }
+}
+
 /// Result of one code reissue: the new code's identity and display mask plus the
 /// id of the code it replaced.
 ///
@@ -1167,6 +1235,7 @@ pub fn build_backend_promotion_router(service: Arc<PromotionAdminService>) -> Ro
             get(list_code_batches).post(create_code_batch),
         )
         .route("/backend/v3/api/promotions/codes", get(list_codes))
+        .route("/backend/v3/api/promotions/codes/bulk_disables", post(create_code_bulk_disable))
         .route(
             "/backend/v3/api/promotions/codes/{codeId}/reveals",
             post(create_code_reveal),
@@ -1608,6 +1677,26 @@ async fn create_code_disable(
     }
 }
 
+async fn create_code_bulk_disable(
+    State(s): State<PromotionAdminState>,
+    Extension(i): Extension<IamAppContext>,
+    Extension(c): Extension<WebRequestContext>,
+    Json(b): Json<CodeBulkRequest>,
+) -> Response {
+    let scope = response_try!(manage_scope(&c, i));
+    let input = response_try!(b.into_input().map_err(|e| validation(Some(&c), e.message())));
+    match s.service.bulk_disable_codes(&scope, &input, &request_trace_id(&c)).await {
+        Ok(v) => {
+            let ids = v.items.iter().map(|i| i.code_id.clone()).collect::<Vec<_>>();
+            match s.service.bulk_code_masks(&scope, &ids).await {
+                Ok(rows) => success_item(Some(&c), CodeBulkResponse::from_outcome(v, rows)),
+                Err(e) => service_error(Some(&c), "read bulk code status", e),
+            }
+        }
+        Err(e) => service_error(Some(&c), "disable promotion codes", e),
+    }
+}
+
 /// Stop-loss: reissues one unused promotion code.
 ///
 /// The original must be `active` and never claimed; a claimed or non-active code
@@ -2016,7 +2105,7 @@ fn list_query(
     q: &ListParams,
 ) -> Result<(OffsetListPageParams, PromotionAdminListQuery), Response> {
     let page = parse_page(c, q.page, q.page_size).map_err(|r| *r)?;
-    let query = PromotionAdminListQuery::new(
+    let query = PromotionAdminListQuery::with_pool_filters(
         page.page,
         page.page_size,
         q.q.as_deref(),
@@ -2027,6 +2116,8 @@ fn list_query(
         q.user_coupon_id.as_deref(),
         q.order_id.as_deref(),
         q.usage_status.as_deref(),
+        q.offer_id,
+        q.batch_no.as_deref(),
     )
     .map_err(|e| validation(c, e.message()))?;
     Ok((page, query))

@@ -55,6 +55,8 @@ impl PromotionAdminScope {
     }
 }
 
+use crate::{PromotionCodeBulkInput, PromotionCodeBulkOutcome};
+
 pub const CODE_ISSUE_MODE_REALTIME: &str = "realtime";
 pub const CODE_ISSUE_MODE_BATCH: &str = "batch";
 
@@ -151,6 +153,8 @@ pub struct PromotionAdminListQuery {
     pub query: Option<String>,
     pub status: Option<String>,
     pub code_batch_id: Option<i64>,
+    pub batch_no: Option<String>,
+    pub offer_id: Option<i64>,
     pub stock_id: Option<i64>,
     /// Discount-application filter: the promotion code that produced the applied
     /// user coupon (`promotion_code.id`, resolved through the user coupon). Only
@@ -180,6 +184,28 @@ impl PromotionAdminListQuery {
         user_coupon_id: Option<&str>,
         order_id: Option<&str>,
         usage_status: Option<&str>,
+    ) -> Result<Self, CommerceServiceError> {
+        Self::with_pool_filters(
+            page, page_size, query, status, code_batch_id, stock_id, code_id,
+            user_coupon_id, order_id, usage_status, None, None,
+        )
+    }
+
+    /// Admin pool filters. Both are optional and may be combined with all other filters.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_pool_filters(
+        page: i64,
+        page_size: i64,
+        query: Option<&str>,
+        status: Option<&str>,
+        code_batch_id: Option<i64>,
+        stock_id: Option<i64>,
+        code_id: Option<&str>,
+        user_coupon_id: Option<&str>,
+        order_id: Option<&str>,
+        usage_status: Option<&str>,
+        offer_id: Option<i64>,
+        batch_no: Option<&str>,
     ) -> Result<Self, CommerceServiceError> {
         if page < 1 {
             return Err(CommerceServiceError::validation("page must be at least 1"));
@@ -215,12 +241,19 @@ impl PromotionAdminListQuery {
                 Some(normalized)
             }
         };
+        if offer_id.is_some_and(|id| id <= 0) {
+            return Err(CommerceServiceError::validation(
+                "offer_id must be positive",
+            ));
+        }
         Ok(Self {
             page,
             page_size,
             query: optional_text(query),
             status: status.map(str::to_owned),
             code_batch_id,
+            batch_no: optional_text(batch_no),
+            offer_id,
             stock_id,
             // TEXT ids are passed through untouched; a blank value means "no
             // filter", never an empty-string equality match.
@@ -1103,6 +1136,16 @@ pub trait PromotionAdminRepositoryPort: Send + Sync {
         trace_id: String,
     ) -> PromotionAdminFuture<'a, Option<PromotionCodeBatchDisableItem>>;
 
+    /// Atomically disables only eligible, unclaimed targets. Absent ids are in `rejected_ids`;
+    /// locked targets, claimed codes and terminal states are reported, never silently mutated.
+    fn bulk_disable_code<'a>(
+        &'a self,
+        scope: &'a PromotionAdminScope,
+        input: &'a PromotionCodeBulkInput,
+        trace_id: String,
+    ) -> PromotionAdminFuture<'a, PromotionCodeBulkOutcome>;
+    fn bulk_code_masks<'a>(&'a self, scope: &'a PromotionAdminScope, ids: &'a [String]) -> PromotionAdminFuture<'a, Vec<String>>;
+
     /// Reissues one unused code: disables the original and inserts a replacement
     /// with lineage, recording `codes.reissue` (`subject_count = 2`, both ids and
     /// the reason in `detail_json`) in the same transaction before either
@@ -1571,6 +1614,25 @@ impl PromotionAdminService {
         self.repository
             .disable_code_batch(scope, batch_id, reason, audit_trace_id(trace_id))
             .await
+    }
+
+    /// A bounded, explicit target list; duplicates are rejected to keep audit and replay exact.
+    pub async fn bulk_disable_codes(
+        &self,
+        scope: &PromotionAdminScope,
+        input: &PromotionCodeBulkInput,
+        trace_id: &str,
+    ) -> Result<PromotionCodeBulkOutcome, CommerceServiceError> {
+        scope.actor_id()?;
+        input.validate()?;
+        self.repository
+            .bulk_disable_code(scope, input, audit_trace_id(trace_id))
+            .await
+    }
+
+    /// Post-mutation display read, without returning any redeemable value.
+    pub async fn bulk_code_masks(&self, scope: &PromotionAdminScope, ids: &[String]) -> Result<Vec<String>, CommerceServiceError> {
+        self.repository.bulk_code_masks(scope, ids).await
     }
 
     /// Reissues one unused code (lost, or leaked before use) for the operator.

@@ -285,7 +285,7 @@
     "/backend/v3/api/promotions/codes": {
       "get": {
         "operationId": "codes.list",
-        "summary": "List promotion codes",
+        "summary": "Search code pools by code, coupon, batch or status",
         "tags": [
           "promotions"
         ],
@@ -311,6 +311,12 @@
           },
           {
             "$ref": "#/components/parameters/UsageStatus"
+          },
+          {
+            "$ref": "#/components/parameters/OfferId"
+          },
+          {
+            "$ref": "#/components/parameters/BatchNo"
           }
         ],
         "responses": {
@@ -771,6 +777,12 @@
           },
           {
             "$ref": "#/components/parameters/StockId"
+          },
+          {
+            "$ref": "#/components/parameters/OfferId"
+          },
+          {
+            "$ref": "#/components/parameters/BatchNo"
           }
         ],
         "responses": {
@@ -1488,6 +1500,53 @@
           }
         ]
       }
+    },
+    "/backend/v3/api/promotions/codes/bulk_disables": {
+      "post": {
+        "operationId": "codes.bulkDisables.create",
+        "summary": "Disable a selected set of coupon codes",
+        "description": "One bounded transactional mutation for explicit code ids (1–200 distinct ids). Active, unclaimed codes are disabled; claimed, expired or already disabled codes are reported as unchanged. Missing or out-of-scope ids are returned in rejectedIds and never mutated. The audit row records the actor, trace matched to the request, and subject_count equal to the number of changed targets. Requires commerce.marketing.manage.",
+        "tags": [
+          "promotions"
+        ],
+        "x-sdkwork-owner": "sdkwork-promotion",
+        "x-sdkwork-api-authority": "sdkwork-promotion-backend-api",
+        "x-sdkwork-api-surface": "backend-api",
+        "x-sdkwork-permission": "commerce.marketing.manage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeBulkDisableRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/CodeBulkDisableResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ProblemResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ProblemResponse"
+          },
+          "default": {
+            "$ref": "#/components/responses/ProblemResponse"
+          }
+        },
+        "security": [
+          {
+            "AuthToken": [],
+            "AccessToken": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -1626,6 +1685,29 @@
         "description": "Inclusive end of the report window. Accepts RFC 3339 or the canonical server form `2026-11-11 23:59:59` (UTC). Defaults to now. An unparseable value, or a `from` after `to`, is rejected with 400.",
         "schema": {
           "type": "string"
+        }
+      },
+      "OfferId": {
+        "name": "offer_id",
+        "in": "query",
+        "required": false,
+        "description": "Exact decimal offer id (a coupon stock belongs to one offer).",
+        "schema": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "x-sdkwork-int64-string": true
+        }
+      },
+      "BatchNo": {
+        "name": "batch_no",
+        "in": "query",
+        "required": false,
+        "description": "Exact batch number. Combining a coupon and a batch number uses their intersection.",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\\s]+$"
         }
       }
     },
@@ -1906,6 +1988,42 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/DiscountApplicationReleaseEnvelope"
+            }
+          }
+        }
+      },
+      "CodeBulkDisableResponse": {
+        "description": "Per-target mutation outcome. Existing full codes are never returned.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "code",
+                "data",
+                "traceId"
+              ],
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 0
+                },
+                "traceId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "data": {
+                  "type": "object",
+                  "required": [
+                    "item"
+                  ],
+                  "properties": {
+                    "item": {
+                      "$ref": "#/components/schemas/CodeBulkDisable"
+                    }
+                  }
+                }
+              }
             }
           }
         }
@@ -5001,6 +5119,100 @@
             "type": "string"
           }
         }
+      },
+      "CodeBulkDisableRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "codeIds",
+          "action",
+          "reason"
+        ],
+        "properties": {
+          "codeIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,19}$",
+              "x-sdkwork-int64-string": true
+            },
+            "minItems": 1,
+            "maxItems": 200,
+            "uniqueItems": true
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "disable"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^.*\\S.*$"
+          }
+        }
+      },
+      "CodeBulkDisableItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "codeId",
+          "status",
+          "codeMasked",
+          "codeLast4"
+        ],
+        "properties": {
+          "codeId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "codeMasked": {
+            "type": "string"
+          },
+          "codeLast4": {
+            "type": "string"
+          }
+        }
+      },
+      "CodeBulkDisable": {
+        "type": "object",
+        "required": [
+          "items",
+          "rejectedIds",
+          "disabledCount",
+          "skippedCount"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeBulkDisableItem"
+            }
+          },
+          "rejectedIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "disabledCount": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^[0-9]+$",
+            "x-sdkwork-int64-string": true
+          },
+          "skippedCount": {
+            "type": "string",
+            "format": "int64",
+            "pattern": "^[0-9]+$",
+            "x-sdkwork-int64-string": true
+          }
+        },
+        "additionalProperties": false
       }
     }
   }

@@ -636,6 +636,10 @@ pub(crate) async fn list_code_batches(
     scope: &PromotionAdminScope,
     query: &PromotionAdminListQuery,
 ) -> Result<PromotionAdminPage<PromotionCodeBatchItem>, CommerceServiceError> {
+    if query.offer_id.is_some() || query.batch_no.is_some() {
+        let AdminPool::Postgres(pool) = pool;
+        return crate::code_bulk::list_pool_batches(pool, scope, query).await;
+    }
     let search = query.search_pattern();
     let columns = "id,stock_id,offer_id,batch_no,code_type,requested_quantity,generated_quantity,code_length,code_prefix,CAST(starts_at AS TEXT) AS starts_at,CAST(expires_at AS TEXT) AS expires_at,status,CAST(created_at AS TEXT) AS created_at";
     let (total_items, rows) = match pool {
@@ -2307,7 +2311,7 @@ fn now_string() -> String {
 /// `actor_id` is the IAM-authenticated operator from [`PromotionAdminScope`].
 /// No body or query field can select it: the actor identity is never read from
 /// the request payload.
-async fn insert_audit_event(
+pub(crate) async fn insert_audit_event(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     scope: &PromotionAdminScope,
     action: &str,
@@ -2341,7 +2345,7 @@ async fn insert_audit_event(
 ///
 /// Still inside the same transaction, so the committed evidence row and the
 /// served codes can never disagree.
-async fn update_audit_subject_count(
+pub(crate) async fn update_audit_subject_count(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     audit_id: &str,
     scope: &PromotionAdminScope,
@@ -3777,6 +3781,9 @@ mod tests {
 
         let mut inserts = 0usize;
         for path in &source_files {
+            if path.components().any(|part| part.as_os_str() == "tests") { continue; }
+            // Integration fixtures under crates/*/tests are not production paths.
+
             let source = std::fs::read_to_string(path).unwrap_or_default();
             for (offset, _) in source.match_indices(insert_marker.as_str()) {
                 let tail = &source[offset + insert_marker.len()..];

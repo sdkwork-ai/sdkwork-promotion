@@ -125,6 +125,11 @@ const HTTP_ROUTES: &[HttpRoute] = &[
         "/backend/v3/api/promotions/codes/{codeId}/disables",
         "codes.disables.create",
     ),
+    manage(
+        HttpMethod::Post,
+        "/backend/v3/api/promotions/codes/bulk_disables",
+        "codes.bulkDisables.create",
+    ),
     // Reissue replaces one unused code with a freshly issued one. It is a
     // manage-gated, audited mutation (`codes.reissue`, `subject_count = 2`) and
     // returns the new code's mask, never its redeemable value.

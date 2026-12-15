@@ -66,6 +66,15 @@ struct RecordingPromotionAdminRepository {
 }
 
 impl PromotionAdminRepositoryPort for RecordingPromotionAdminRepository {
+    fn bulk_code_masks<'a>(&'a self, scope: &'a PromotionAdminScope, ids: &'a [String]) -> PromotionAdminFuture<'a, Vec<String>> {
+        self.scopes.lock().expect("scopes").push(scope.clone());
+        Box::pin(async move { Ok(ids.iter().map(|id| json!({"id": id, "promotion_code": id.eq("101").then_some("FULL-SECRET-CODE-101")}).to_string()).collect()) })
+    }
+    fn bulk_disable_code<'a>(&'a self, scope: &'a PromotionAdminScope, input: &'a sdkwork_commerce_promotion_service::PromotionCodeBulkInput, _: String) -> PromotionAdminFuture<'a, sdkwork_commerce_promotion_service::PromotionCodeBulkOutcome> {
+        self.scopes.lock().expect("scopes").push(scope.clone());
+        self.batch_disables.lock().expect("bulk inputs").push((input.reason.clone(), input.code_ids.join(",")));
+        Box::pin(async { Ok(sdkwork_commerce_promotion_service::PromotionCodeBulkOutcome { items: vec![sdkwork_commerce_promotion_service::PromotionCodeBulkItem { code_id: "101".into(), status: "disabled".into() }], rejected_ids: vec!["999".into()] }) })
+    }
     fn retrieve_overview<'a>(
         &'a self,
         scope: &'a PromotionAdminScope,
@@ -1595,6 +1604,49 @@ async fn discount_application_release_rejects_an_empty_reason() {
         );
     }
     assert!(repository.releases.lock().expect("releases").is_empty());
+}
+
+#[tokio::test]
+async fn bulk_disable_returns_masked_partial_outcome_and_validates_targets() {
+    std::env::set_var("SDKWORK_ENVIRONMENT", "dev");
+    std::env::set_var("SDKWORK_IAM_ENVIRONMENT", "development");
+    let repository = Arc::new(RecordingPromotionAdminRepository::default());
+    let tokens = manage_tokens();
+    let uri = "/backend/v3/api/promotions/codes/bulk_disables";
+    let (status, _, payload) = post_json(stop_loss_app(repository.clone()), uri,
+        json!({"codeIds": ["101", "999"], "action": "disable", "reason": "Leaked"}), &tokens).await;
+    assert_eq!(status, StatusCode::OK, "{payload}");
+    assert_eq!(payload["code"], 0);
+    assert_eq!(payload["data"]["item"]["items"][0]["codeId"], "101");
+    assert_eq!(payload["data"]["item"]["items"][0]["status"], "disabled");
+    assert_eq!(payload["data"]["item"]["items"][0]["codeMasked"], "FULL****-101");
+    assert!(!payload.to_string().contains("FULL-SECRET-CODE-101"));
+    assert_eq!(payload["data"]["item"]["disabledCount"], "1");
+    assert_eq!(payload["data"]["item"]["skippedCount"], "1");
+    assert_eq!(payload["data"]["item"]["rejectedIds"], json!(["999"]));
+    for body in [
+        json!({"codeIds": [], "action": "disable", "reason": "Leaked"}),
+        json!({"codeIds": ["101", "101"], "action": "disable", "reason": "Leaked"}),
+        json!({"codeIds": ["101"], "action": "reissue", "reason": "Leaked"}),
+        json!({"codeIds": ["101"], "action": "disable", "reason": "  "}),
+    ] {
+        let (status, content, payload) = post_json(stop_loss_app(repository.clone()), uri, body, &tokens).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{payload}");
+        assert!(content.starts_with("application/problem+json"));
+    }
+    assert_eq!(repository.batch_disables.lock().expect("bulk inputs").len(), 1);
+    // A concurrent removal must not be counted as skipped while omitted from rejectedIds.
+    let (status, _, payload) = post_json(stop_loss_app(repository.clone()), uri,
+        json!({"codeIds": ["101", "102"], "action": "disable", "reason": "Concurrent removal"}), &tokens).await;
+    assert_eq!(status, StatusCode::OK, "{payload}");
+    assert_eq!(payload["data"]["item"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(payload["data"]["item"]["rejectedIds"], json!(["102", "999"]));
+    assert_eq!(payload["data"]["item"]["disabledCount"], "1");
+    assert_eq!(payload["data"]["item"]["skippedCount"], "1");
+    let (status, content, payload) = post_json(stop_loss_app(repository.clone()), uri,
+        json!({"codeIds": ["101"], "action": "disable", "reason": "Leaked"}), &(String::new(), String::new())).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{payload}");
+    assert!(content.starts_with("application/problem+json"));
 }
 
 /// A non-`applied` application is a 409 (state-machine conflict), not a 500.

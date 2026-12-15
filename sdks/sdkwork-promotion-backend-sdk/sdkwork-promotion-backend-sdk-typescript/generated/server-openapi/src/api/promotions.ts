@@ -1,7 +1,7 @@
 import { backendApiPath } from './paths';
 import type { ApiRequestOptions, HttpClient } from '../http/client';
 
-import type { CouponStock, CouponStockRequest, DiscountApplication, DiscountApplicationRelease, DiscountApplicationReleaseRequest, DiscountApplicationSettlement, PageInfo, PromotionCampaign, PromotionCampaignRequest, PromotionCode, PromotionCodeBatch, PromotionCodeBatchDisable, PromotionCodeBatchDisableRequest, PromotionCodeBatchRequest, PromotionCodeDisable, PromotionCodeDisableRequest, PromotionCodeExport, PromotionCodeReissue, PromotionCodeReissueRequest, PromotionCodeReveal, PromotionCouponLedgerEntry, PromotionDistributionRequest, PromotionDistributionTask, PromotionOffer, PromotionOfferRequest, PromotionOverview, PromotionRedemptionAttempt, PromotionReport, PromotionUserCoupon, PromotionUserCouponExtension, PromotionUserCouponExtensionRequest, PromotionUserCouponVoid, PromotionUserCouponVoidRequest, UpdatePromotionStatusRequest } from '../types';
+import type { CodeBulkDisable, CodeBulkDisableRequest, CouponStock, CouponStockRequest, DiscountApplication, DiscountApplicationRelease, DiscountApplicationReleaseRequest, DiscountApplicationSettlement, PageInfo, PromotionCampaign, PromotionCampaignRequest, PromotionCode, PromotionCodeBatch, PromotionCodeBatchDisable, PromotionCodeBatchDisableRequest, PromotionCodeBatchRequest, PromotionCodeDisable, PromotionCodeDisableRequest, PromotionCodeExport, PromotionCodeReissue, PromotionCodeReissueRequest, PromotionCodeReveal, PromotionCouponLedgerEntry, PromotionDistributionRequest, PromotionDistributionTask, PromotionOffer, PromotionOfferRequest, PromotionOverview, PromotionRedemptionAttempt, PromotionReport, PromotionUserCoupon, PromotionUserCouponExtension, PromotionUserCouponExtensionRequest, PromotionUserCouponVoid, PromotionUserCouponVoidRequest, UpdatePromotionStatusRequest } from '../types';
 
 
 export interface PromotionsRedemptionAttemptsListParams {
@@ -201,6 +201,8 @@ export interface PromotionsCodeBatchesListParams {
   q?: string;
   status?: 'active' | 'disabled';
   stockId?: string;
+  offerId?: string;
+  batchNo?: string;
 }
 
 export class PromotionsCodeBatchesApi {
@@ -223,6 +225,8 @@ export class PromotionsCodeBatchesApi {
       { name: 'q', value: params?.q, style: 'form', explode: true, allowReserved: false },
       { name: 'status', value: params?.status, style: 'form', explode: true, allowReserved: false },
       { name: 'stock_id', value: params?.stockId, style: 'form', explode: true, allowReserved: false },
+      { name: 'offer_id', value: params?.offerId, style: 'form', explode: true, allowReserved: false },
+      { name: 'batch_no', value: params?.batchNo, style: 'form', explode: true, allowReserved: false },
     ]);
     return this.client.request<{ items: PromotionCodeBatch[]; pageInfo: PageInfo; }>(appendQueryString(backendApiPath(`/promotions/code_batches`), query), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'page' });
   }
@@ -345,6 +349,20 @@ export class PromotionsDiscountApplicationsApi {
   }
 }
 
+export class PromotionsCodesBulkDisablesApi {
+  private client: HttpClient;
+
+  constructor(client: HttpClient) {
+    this.client = client;
+  }
+
+
+/** Disable a selected set of coupon codes */
+  async create(body: CodeBulkDisableRequest, requestOptions?: ApiRequestOptions): Promise<CodeBulkDisable> {
+    return this.client.request<CodeBulkDisable>(backendApiPath(`/promotions/codes/bulk_disables`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', sdkworkUnwrapKind: 'item' });
+  }
+}
+
 export class PromotionsCodesReissuesApi {
   private client: HttpClient;
 
@@ -394,6 +412,8 @@ export interface PromotionsCodesListParams {
   status?: 'active' | 'disabled';
   codeBatchId?: string;
   usageStatus?: 'unclaimed' | 'claimed' | 'used';
+  offerId?: string;
+  batchNo?: string;
 }
 
 export class PromotionsCodesApi {
@@ -401,16 +421,18 @@ export class PromotionsCodesApi {
   public readonly reveals: PromotionsCodesRevealsApi;
   public readonly disables: PromotionsCodesDisablesApi;
   public readonly reissues: PromotionsCodesReissuesApi;
+  public readonly bulkDisables: PromotionsCodesBulkDisablesApi;
 
   constructor(client: HttpClient) {
     this.client = client;
     this.reveals = new PromotionsCodesRevealsApi(client);
     this.disables = new PromotionsCodesDisablesApi(client);
     this.reissues = new PromotionsCodesReissuesApi(client);
+    this.bulkDisables = new PromotionsCodesBulkDisablesApi(client);
   }
 
 
-/** List promotion codes */
+/** Search code pools by code, coupon, batch or status */
   async list(params?: PromotionsCodesListParams, requestOptions?: ApiRequestOptions): Promise<{ items: PromotionCode[]; pageInfo: PageInfo; }> {
     const query = buildQueryString([
       { name: 'page', value: params?.page, style: 'form', explode: true, allowReserved: false },
@@ -419,6 +441,8 @@ export class PromotionsCodesApi {
       { name: 'status', value: params?.status, style: 'form', explode: true, allowReserved: false },
       { name: 'code_batch_id', value: params?.codeBatchId, style: 'form', explode: true, allowReserved: false },
       { name: 'usage_status', value: params?.usageStatus, style: 'form', explode: true, allowReserved: false },
+      { name: 'offer_id', value: params?.offerId, style: 'form', explode: true, allowReserved: false },
+      { name: 'batch_no', value: params?.batchNo, style: 'form', explode: true, allowReserved: false },
     ]);
     return this.client.request<{ items: PromotionCode[]; pageInfo: PageInfo; }>(appendQueryString(backendApiPath(`/promotions/codes`), query), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'page' });
   }

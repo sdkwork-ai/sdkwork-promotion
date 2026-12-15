@@ -1,5 +1,6 @@
 use sdkwork_commerce_promotion_service::{
     CodeReissueOutcome, PromotionAdminFuture, PromotionAdminListQuery, PromotionAdminPage,
+    PromotionCodeBulkInput, PromotionCodeBulkOutcome,
     PromotionAdminRepositoryPort, PromotionAdminScope, PromotionAdminUserCouponItem,
     PromotionCampaignInput, PromotionCampaignItem, PromotionCodeBatchDisableItem,
     PromotionCodeBatchInput, PromotionCodeBatchItem, PromotionCodeDisableItem,
@@ -175,6 +176,30 @@ pub struct PostgresPromotionAdminRepository {
 impl PostgresPromotionAdminRepository {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+
+    pub async fn bulk_disable_codes(
+        &self,
+        scope: &PromotionAdminScope,
+        input: &PromotionCodeBulkInput,
+        trace_id: String,
+    ) -> Result<PromotionCodeBulkOutcome, CommerceServiceError> {
+        crate::code_bulk::disable_codes_bulk(&self.pool, scope, input, &trace_id).await
+    }
+
+    pub async fn bulk_code_masks(
+        &self,
+        scope: &PromotionAdminScope,
+        ids: &[String],
+    ) -> Result<Vec<String>, CommerceServiceError> {
+        let rows = sqlx::query("SELECT id, status, promotion_code FROM promotion_code WHERE tenant_id=$1 AND organization_id=$2 AND id IN (SELECT jsonb_array_elements_text($3::jsonb)) ORDER BY id")
+            .bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string())
+            .bind(serde_json::to_string(ids).map_err(|e| storage_error("encode bulk masks", sqlx::Error::Protocol(e.to_string())))?)
+            .fetch_all(&self.pool).await.map_err(|e| storage_error("read bulk code masks", e))?;
+        rows.into_iter().map(|row| serde_json::to_string(&serde_json::json!({
+            "id": row.try_get::<String, _>("id").map_err(|e| decode_error("id", e))?,
+            "promotion_code": row.try_get::<Option<String>, _>("promotion_code").map_err(|e| decode_error("promotion_code", e))?,
+        })).map_err(|e| storage_error("encode bulk display", sqlx::Error::Protocol(e.to_string())))).collect()
     }
 }
 
@@ -664,6 +689,18 @@ macro_rules! impl_admin_repository {
                 })
             }
 
+            fn bulk_disable_code<'a>(
+                &'a self,
+                scope: &'a PromotionAdminScope,
+                input: &'a PromotionCodeBulkInput,
+                trace_id: String,
+            ) -> PromotionAdminFuture<'a, PromotionCodeBulkOutcome> {
+                Box::pin(self.bulk_disable_codes(scope, input, trace_id))
+            }
+            fn bulk_code_masks<'a>(&'a self, scope: &'a PromotionAdminScope, ids: &'a [String]) -> PromotionAdminFuture<'a, Vec<String>> {
+                Box::pin(self.bulk_code_masks(scope, ids))
+            }
+
             fn reissue_code<'a>(
                 &'a self,
                 scope: &'a PromotionAdminScope,
@@ -903,6 +940,10 @@ async fn list_codes(
     scope: &PromotionAdminScope,
     query: &PromotionAdminListQuery,
 ) -> Result<PromotionAdminPage<PromotionCodeItem>, CommerceServiceError> {
+    if query.offer_id.is_some() || query.batch_no.is_some() {
+        let AdminPool::Postgres(pool) = pool;
+        return crate::code_bulk::list_pool_codes(pool, scope, query).await;
+    }
     let search = query.search_pattern();
     let (total_items, rows) = match pool {
         AdminPool::Postgres(pool) => {
@@ -1097,11 +1138,11 @@ async fn update_offer_status(
     Ok(affected == 1)
 }
 
-fn storage_error(context: &str, error: sqlx::Error) -> CommerceServiceError {
+pub(crate) fn storage_error(context: &str, error: sqlx::Error) -> CommerceServiceError {
     CommerceServiceError::storage(format!("{context}: {error}"))
 }
 
-fn decode_error(column: &str, error: sqlx::Error) -> CommerceServiceError {
+pub(crate) fn decode_error(column: &str, error: sqlx::Error) -> CommerceServiceError {
     CommerceServiceError::storage(format!("decode promotion admin column {column}: {error}"))
 }
 

@@ -73,3 +73,7 @@ export type { DiscountApplicationRelease } from './discount-application-release'
 export type { DiscountApplicationReleaseRequest } from './discount-application-release-request';
 export type { DiscountApplicationSettlementEnvelope } from './discount-application-settlement-envelope';
 export type { DiscountApplicationReleaseEnvelope } from './discount-application-release-envelope';
+export type { CodeBulkDisableRequest } from './code-bulk-disable-request';
+export type { CodeBulkDisableItem } from './code-bulk-disable-item';
+export type { CodeBulkDisable } from './code-bulk-disable';
+export type { CodesBulkDisablesCreateResponse } from './codes-bulk-disables-create-response';
