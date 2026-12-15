@@ -208,7 +208,35 @@
         ],
         "x-sdkwork-owner": "sdkwork-promotion",
         "x-sdkwork-api-authority": "sdkwork-promotion-app-api",
-        "x-sdkwork-api-surface": "app-api"
+        "x-sdkwork-api-surface": "app-api",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "orderId",
+                  "userCouponId"
+                ],
+                "properties": {
+                  "orderId": {
+                    "type": "string"
+                  },
+                  "userCouponId": {
+                    "type": "string"
+                  },
+                  "cityCode": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "description": "Current city code for city-restricted wallet coupons."
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/app/v3/api/promotions/discount_applications/reversals": {
@@ -1431,7 +1459,7 @@
                 }
               }
             },
-            "description": "Coupon redemption preview rejected. The numeric `ProblemDetail.code` identifies the exact cause; `detail`, `i18nKey`, and `traceId` are present. Stable domain codes: 61101 PROMOTION_CODE_UNAVAILABLE; 61102 PROMOTION_CODE_ORGANIZATION_MISMATCH; 61103 PROMOTION_CODE_NOT_STARTED; 61104 PROMOTION_CODE_EXPIRED; 61105 PROMOTION_CODE_DISABLED; 61106 PROMOTION_CODE_ISSUE_LIMIT_REACHED; 61107 PROMOTION_CODE_ALREADY_REDEEMED; 61108 PROMOTION_CODE_ALREADY_REDEEMED_BY_SUBJECT; 61109 PROMOTION_CODE_SUBJECT_LIMIT_REACHED; 61110 PROMOTION_CODE_IDEMPOTENCY_CONFLICT; 61111 PROMOTION_CODE_REDEMPTION_IN_PROGRESS; 61114 PROMOTION_CLAIMED_COUPON_NOT_REDEEMABLE; 61115 PROMOTION_CLAIMED_COUPON_EXPIRED; 61116 PROMOTION_CODE_AUDIENCE_NOT_ELIGIBLE; 61118 PROMOTION_CODE_BENEFIT_CHANGED."
+            "description": "Coupon redemption preview rejected. The numeric `ProblemDetail.code` identifies the exact cause; `detail`, `i18nKey`, and `traceId` are present. Stable domain codes: 61101 PROMOTION_CODE_UNAVAILABLE; 61102 PROMOTION_CODE_ORGANIZATION_MISMATCH; 61103 PROMOTION_CODE_NOT_STARTED; 61104 PROMOTION_CODE_EXPIRED; 61105 PROMOTION_CODE_DISABLED; 61106 PROMOTION_CODE_ISSUE_LIMIT_REACHED; 61107 PROMOTION_CODE_ALREADY_REDEEMED; 61108 PROMOTION_CODE_ALREADY_REDEEMED_BY_SUBJECT; 61109 PROMOTION_CODE_SUBJECT_LIMIT_REACHED; 61110 PROMOTION_CODE_IDEMPOTENCY_CONFLICT; 61111 PROMOTION_CODE_REDEMPTION_IN_PROGRESS; 61114 PROMOTION_CLAIMED_COUPON_NOT_REDEEMABLE; 61115 PROMOTION_CLAIMED_COUPON_EXPIRED; 61116 PROMOTION_CODE_AUDIENCE_NOT_ELIGIBLE; 61118 PROMOTION_CODE_BENEFIT_CHANGED. City scope: 61119 PROMOTION_CODE_CITY_REQUIRED; 61120 PROMOTION_CODE_CITY_NOT_ELIGIBLE."
           },
           "422": {
             "content": {
@@ -2032,6 +2060,11 @@
             "description": "Code field on promotions codes redemptions create request.",
             "maxLength": 128,
             "type": "string"
+          },
+          "cityCode": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Current city code supplied by the caller. Required only when the coupon has a city allow-list."
           }
         },
         "required": [

@@ -2099,7 +2099,10 @@
           "version",
           "audienceScope",
           "combinability",
-          "goodsScope"
+          "goodsScope",
+          "redemptionScope",
+          "redemptionOrganizationIds",
+          "redemptionCityCodes"
         ],
         "properties": {
           "id": {
@@ -2213,6 +2216,32 @@
           },
           "version": {
             "type": "string"
+          },
+          "redemptionScope": {
+            "type": "string",
+            "enum": [
+              "GLOBAL",
+              "SPECIFIED_ORGANIZATIONS",
+              "CURRENT_ORGANIZATION"
+            ],
+            "default": "GLOBAL",
+            "description": "Who may redeem the coupon. GLOBAL is the default, including organization-created coupons redeemed by the tenant-level organization 0. CURRENT_ORGANIZATION restricts redemption to the issuing organization. SPECIFIED_ORGANIZATIONS uses redemptionOrganizationIds."
+          },
+          "redemptionOrganizationIds": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "string"
+            },
+            "description": "Allowed organization ids when redemptionScope is SPECIFIED_ORGANIZATIONS; may include 0 for tenant-level redemption."
+          },
+          "redemptionCityCodes": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional city allow-list. Empty means no city restriction; otherwise redemption requires a matching cityCode."
           }
         }
       },
@@ -3443,6 +3472,32 @@
             "format": "int64",
             "pattern": "^-?[0-9]+$",
             "x-sdkwork-int64-string": true
+          },
+          "redemptionScope": {
+            "type": "string",
+            "enum": [
+              "GLOBAL",
+              "SPECIFIED_ORGANIZATIONS",
+              "CURRENT_ORGANIZATION"
+            ],
+            "default": "GLOBAL",
+            "description": "Who may redeem the coupon. GLOBAL is the default, including organization-created coupons redeemed by the tenant-level organization 0. CURRENT_ORGANIZATION restricts redemption to the issuing organization. SPECIFIED_ORGANIZATIONS uses redemptionOrganizationIds."
+          },
+          "redemptionOrganizationIds": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "string"
+            },
+            "description": "Allowed organization ids when redemptionScope is SPECIFIED_ORGANIZATIONS; may include 0 for tenant-level redemption."
+          },
+          "redemptionCityCodes": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional city allow-list. Empty means no city restriction; otherwise redemption requires a matching cityCode."
           }
         }
       },
@@ -4295,7 +4350,9 @@
               "benefit_delivery_failed",
               "benefit_changed",
               "internal_error",
-              null
+              null,
+              "city_required",
+              "city_not_eligible"
             ],
             "description": "Closed failure taxonomy; always present when `outcome` is `failed` and null when it is `succeeded`."
           },

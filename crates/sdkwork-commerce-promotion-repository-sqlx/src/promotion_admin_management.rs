@@ -31,7 +31,7 @@ use crate::promotion_admin::AdminPool;
 use crate::timestamps;
 
 const CAMPAIGN_COLUMNS: &str = "id, campaign_no, campaign_code, display_name, description, channel_scope, audience_scope, CAST(starts_at AS TEXT) AS starts_at, CAST(ends_at AS TEXT) AS ends_at, status, version, CAST(updated_at AS TEXT) AS updated_at";
-const OFFER_COLUMNS: &str = "o.id, o.campaign_id, o.offer_no, o.offer_code, o.offer_type, o.audience_scope, o.combinability, o.goods_scope, o.display_name, o.description, o.priority, CAST(o.starts_at AS TEXT) AS starts_at, CAST(o.ends_at AS TEXT) AS ends_at, o.status, v.discount_type, CAST(v.discount_value AS TEXT) AS discount_value, CAST(v.minimum_amount AS TEXT) AS minimum_amount, CAST(v.maximum_discount_amount AS TEXT) AS maximum_discount_amount, v.currency_code, CAST(v.rule_json AS TEXT) AS rule_json, o.version, CAST(o.updated_at AS TEXT) AS updated_at";
+const OFFER_COLUMNS: &str = "o.id, o.campaign_id, o.offer_no, o.offer_code, o.offer_type, o.audience_scope, o.redemption_scope, o.redemption_organization_ids_json, o.redemption_city_codes_json, o.combinability, o.goods_scope, o.display_name, o.description, o.priority, CAST(o.starts_at AS TEXT) AS starts_at, CAST(o.ends_at AS TEXT) AS ends_at, o.status, v.discount_type, CAST(v.discount_value AS TEXT) AS discount_value, CAST(v.minimum_amount AS TEXT) AS minimum_amount, CAST(v.maximum_discount_amount AS TEXT) AS maximum_discount_amount, v.currency_code, CAST(v.rule_json AS TEXT) AS rule_json, o.version, CAST(o.updated_at AS TEXT) AS updated_at";
 
 pub(crate) async fn list_campaigns(
     pool: &AdminPool,
@@ -420,8 +420,8 @@ async fn create_offer_postgres(
         .await
         .map_err(|error| storage("begin create offer", error))?;
     validate_campaign_reference_postgres(&mut tx, scope, input.campaign_id.clone()).await?;
-    sqlx::query("INSERT INTO promotion_offer (id,uuid,tenant_id,organization_id,campaign_id,offer_no,offer_code,offer_type,audience_scope,combinability,priority,goods_scope,current_offer_version_id,display_name,description,starts_at,ends_at,status,version,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,0,TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'),TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))")
-        .bind(offer_id.to_string()).bind(offer_uuid).bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).bind(input.campaign_id.clone().map(|value| value.to_string())).bind(offer_no).bind(trimmed(&input.offer_code)).bind(input.offer_type.trim()).bind(input.audience_scope.trim()).bind(input.combinability.trim()).bind(input.priority).bind(input.goods_scope.trim()).bind(version_id.to_string()).bind(input.display_name.trim()).bind(trimmed(&input.description)).bind(input.starts_at.trim()).bind(trimmed(&input.ends_at)).bind(&input.status)
+    sqlx::query("INSERT INTO promotion_offer (id,uuid,tenant_id,organization_id,campaign_id,offer_no,offer_code,offer_type,audience_scope,combinability,priority,goods_scope,current_offer_version_id,display_name,description,starts_at,ends_at,status,redemption_scope,redemption_organization_ids_json,redemption_city_codes_json,version,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,0,TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'),TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))")
+        .bind(offer_id.to_string()).bind(offer_uuid).bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).bind(input.campaign_id.clone().map(|value| value.to_string())).bind(offer_no).bind(trimmed(&input.offer_code)).bind(input.offer_type.trim()).bind(input.audience_scope.trim()).bind(input.combinability.trim()).bind(input.priority).bind(input.goods_scope.trim()).bind(version_id.to_string()).bind(input.display_name.trim()).bind(trimmed(&input.description)).bind(input.starts_at.trim()).bind(trimmed(&input.ends_at)).bind(&input.status).bind(input.redemption_scope.trim()).bind(json_string_list(&input.redemption_organization_ids)).bind(json_string_list(&input.redemption_city_codes))
         .execute(&mut *tx).await.map_err(|error| storage("insert offer", error))?;
     insert_offer_version_postgres(
         &mut tx,
@@ -452,8 +452,8 @@ async fn update_offer_postgres(
         .map_err(|error| storage("begin update offer", error))?;
     validate_campaign_reference_postgres(&mut tx, scope, input.campaign_id.clone()).await?;
     let version_no = sqlx::query_scalar::<_, i32>("SELECT COALESCE(MAX(version_no),0)+1 FROM promotion_offer_version WHERE tenant_id=$1 AND offer_id=$2").bind(scope.tenant_id.to_string()).bind(offer_id.to_string()).fetch_one(&mut *tx).await.map_err(|error| storage("resolve offer version", error))?;
-    let affected = sqlx::query("UPDATE promotion_offer SET campaign_id=$1,offer_code=$2,offer_type=$3,audience_scope=$4,combinability=$5,priority=$6,goods_scope=$7,current_offer_version_id=$8,display_name=$9,description=$10,starts_at=$11,ends_at=$12,status=$13,version=version+1,updated_at=TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') WHERE id=$14 AND tenant_id=$15 AND organization_id=$16 AND version=$17 AND deleted_at IS NULL")
-        .bind(input.campaign_id.clone().map(|value| value.to_string())).bind(trimmed(&input.offer_code)).bind(input.offer_type.trim()).bind(input.audience_scope.trim()).bind(input.combinability.trim()).bind(input.priority).bind(input.goods_scope.trim()).bind(version_id.to_string()).bind(input.display_name.trim()).bind(trimmed(&input.description)).bind(input.starts_at.trim()).bind(trimmed(&input.ends_at)).bind(&input.status).bind(offer_id.to_string()).bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).bind(input.version.expect("validated offer version"))
+    let affected = sqlx::query("UPDATE promotion_offer SET campaign_id=$1,offer_code=$2,offer_type=$3,audience_scope=$4,combinability=$5,priority=$6,goods_scope=$7,current_offer_version_id=$8,display_name=$9,description=$10,starts_at=$11,ends_at=$12,status=$13,redemption_scope=$14,redemption_organization_ids_json=$15,redemption_city_codes_json=$16,version=version+1,updated_at=TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') WHERE id=$17 AND tenant_id=$18 AND organization_id=$19 AND version=$20 AND deleted_at IS NULL")
+        .bind(input.campaign_id.clone().map(|value| value.to_string())).bind(trimmed(&input.offer_code)).bind(input.offer_type.trim()).bind(input.audience_scope.trim()).bind(input.combinability.trim()).bind(input.priority).bind(input.goods_scope.trim()).bind(version_id.to_string()).bind(input.display_name.trim()).bind(trimmed(&input.description)).bind(input.starts_at.trim()).bind(trimmed(&input.ends_at)).bind(&input.status).bind(input.redemption_scope.trim()).bind(json_string_list(&input.redemption_organization_ids)).bind(json_string_list(&input.redemption_city_codes)).bind(offer_id.to_string()).bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).bind(input.version.expect("validated offer version"))
         .execute(&mut *tx).await.map_err(|error| storage("update offer", error))?.rows_affected();
     if affected == 0 {
         // A stale `version` and a missing offer both affect zero rows. They are
@@ -2604,6 +2604,14 @@ fn map_campaign(row: ManagementRow) -> Result<PromotionCampaignItem, CommerceSer
 
 fn map_offer(row: ManagementRow) -> Result<PromotionOfferItem, CommerceServiceError> {
     let coupon_benefit = parse_admin_coupon_benefit(row.optional_string("rule_json")?.as_deref())?;
+    let redemption_organization_ids = parse_scope_string_list(
+        &row.string("redemption_organization_ids_json")?,
+        "redemption organization ids",
+    )?;
+    let redemption_city_codes = parse_scope_string_list(
+        &row.string("redemption_city_codes_json")?,
+        "redemption city codes",
+    )?;
     Ok(PromotionOfferItem {
         id: row.string("id")?,
         campaign_id: row.optional_string("campaign_id")?,
@@ -2611,6 +2619,9 @@ fn map_offer(row: ManagementRow) -> Result<PromotionOfferItem, CommerceServiceEr
         offer_code: row.optional_string("offer_code")?,
         offer_type: row.string("offer_type")?,
         audience_scope: row.string("audience_scope")?,
+        redemption_scope: row.string("redemption_scope")?,
+        redemption_organization_ids,
+        redemption_city_codes,
         combinability: row.string("combinability")?,
         goods_scope: row.string("goods_scope")?,
         display_name: row.string("display_name")?,
@@ -2627,6 +2638,22 @@ fn map_offer(row: ManagementRow) -> Result<PromotionOfferItem, CommerceServiceEr
         coupon_benefit,
         version: row.i64("version")?,
         updated_at: row.string("updated_at")?,
+    })
+}
+
+fn json_string_list(values: &[String]) -> String {
+    serde_json::to_string(values).unwrap_or_else(|_| "[]".to_owned())
+}
+
+fn parse_scope_string_list(
+    raw: &str,
+    field: &str,
+) -> Result<Vec<String>, CommerceServiceError> {
+    if raw.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_str::<Vec<String>>(raw).map_err(|error| {
+        CommerceServiceError::storage(format!("invalid {field} JSON: {error}"))
     })
 }
 

@@ -25,6 +25,17 @@ Specs: DOCUMENTATION_SPEC.md, RELEASE_SPEC.md
   value (including previously omitted already-redeemed, rate-limited, and
   audience codes); the CloudRouter admin redemption-attempt view labels the new
   codes instead of falling back to raw strings.
+- Coupon ownership (`promotion_offer.organization_id`) is now decoupled from
+  redemption eligibility. All offers carry `redemptionScope` (default
+  `GLOBAL`), `redemptionOrganizationIds`, and `redemptionCityCodes`; migration
+  `0012_coupon_redemption_scope` adds these columns and makes existing
+  organization-created coupons redeemable by tenant scope `organization_id=0`.
+  `CURRENT_ORGANIZATION` restricts use to the issuing organization,
+  `SPECIFIED_ORGANIZATIONS` accepts multiple organization ids (including `0`),
+  and a non-empty city list requires a matching `cityCode`. Claim, catalog,
+  wallet visibility, code redemption, and wallet discount application all use
+  the same rule. New error codes `61119` (`city_required`) and `61120`
+  (`city_not_eligible`) are added to the redemption evidence taxonomy.
 
 ### Coupon redemption error registry
 
@@ -48,6 +59,8 @@ Specs: DOCUMENTATION_SPEC.md, RELEASE_SPEC.md
 | `61116` | `PROMOTION_CODE_AUDIENCE_NOT_ELIGIBLE` | `409` | The account fails the campaign audience rule |
 | `61117` | `PROMOTION_CODE_BENEFIT_DELIVERY_FAILED` | `503` | Coupon consumed, order created, benefit delivery failed (retry safe) |
 | `61118` | `PROMOTION_CODE_BENEFIT_CHANGED` | `409` | Server-side benefit changed between preview and redemption |
+| `61119` | `PROMOTION_CODE_CITY_REQUIRED` | `409` | Coupon has a city allow-list and the request omitted `cityCode` |
+| `61120` | `PROMOTION_CODE_CITY_NOT_ELIGIBLE` | `409` | Supplied `cityCode` is outside the coupon's city allow-list |
 
 OpenAPI authority: `apis/app-api/promotion/sdkwork-promotion-app-api.openapi.json`.
 Machine-readable definition: `sdkwork-contract-service`'s

@@ -1,7 +1,7 @@
 import { appApiPath } from './paths';
 import type { ApiRequestOptions, HttpClient } from '../http/client';
 
-import type { NoData, PromotionsCodesRedemptionsCreateRequest, PromotionsCodesRedemptionsCreateResult, PromotionsMemberCardsConsumptionsCreateRequest, PromotionsUserCouponsClaimsCreateRequest } from '../types';
+import type { DiscountApplicationsCreateRequest, NoData, PromotionsCodesRedemptionsCreateRequest, PromotionsCodesRedemptionsCreateResult, PromotionsMemberCardsConsumptionsCreateRequest, PromotionsUserCouponsClaimsCreateRequest } from '../types';
 
 
 export class PromotionsCampaignsApi {
@@ -226,8 +226,8 @@ export class PromotionsDiscountApplicationsApi {
 
 
 /** Create */
-  async create(requestOptions?: ApiRequestOptions): Promise<NoData> {
-    return this.client.request<NoData>(appApiPath(`/promotions/discount_applications`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, sdkworkUnwrapKind: 'data' });
+  async create(body: DiscountApplicationsCreateRequest, requestOptions?: ApiRequestOptions): Promise<NoData> {
+    return this.client.request<NoData>(appApiPath(`/promotions/discount_applications`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'POST' as any, body, contentType: 'application/json', sdkworkUnwrapKind: 'data' });
   }
 
 /** Rollback */

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use sdkwork_contract_service::CommerceServiceError;
 
 use crate::domain::PromotionCouponBenefit;
+use crate::redemption_scope::RedemptionScopeConfig;
 
 pub type PromotionAdminFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, CommerceServiceError>> + Send + 'a>>;
@@ -543,6 +544,9 @@ pub struct PromotionOfferItem {
     pub offer_code: Option<String>,
     pub offer_type: String,
     pub audience_scope: String,
+    pub redemption_scope: String,
+    pub redemption_organization_ids: Vec<String>,
+    pub redemption_city_codes: Vec<String>,
     pub combinability: String,
     pub goods_scope: String,
     pub display_name: String,
@@ -569,6 +573,9 @@ pub struct PromotionOfferInput {
     pub display_name: String,
     pub description: Option<String>,
     pub audience_scope: String,
+    pub redemption_scope: String,
+    pub redemption_organization_ids: Vec<String>,
+    pub redemption_city_codes: Vec<String>,
     pub combinability: String,
     pub goods_scope: String,
     pub priority: i32,
@@ -1274,8 +1281,8 @@ impl PromotionAdminService {
         scope: &PromotionAdminScope,
         input: &PromotionOfferInput,
     ) -> Result<PromotionOfferItem, CommerceServiceError> {
-        validate_offer(input)?;
-        self.repository.create_offer(scope, input).await
+        let input = normalize_offer_input(input)?;
+        self.repository.create_offer(scope, &input).await
     }
     pub async fn update_offer(
         &self,
@@ -1284,11 +1291,11 @@ impl PromotionAdminService {
         input: &PromotionOfferInput,
     ) -> Result<Option<PromotionOfferItem>, CommerceServiceError> {
         positive_id("offer_id", &id)?;
-        validate_offer(input)?;
+        let input = normalize_offer_input(input)?;
         if input.version.is_none() {
             return Err(CommerceServiceError::validation("version is required"));
         }
-        self.repository.update_offer(scope, id, input).await
+        self.repository.update_offer(scope, id, &input).await
     }
     pub async fn update_offer_status(
         &self,
@@ -1963,6 +1970,22 @@ fn validate_offer(input: &PromotionOfferInput) -> Result<(), CommerceServiceErro
     Ok(())
 }
 
+fn normalize_offer_input(
+    input: &PromotionOfferInput,
+) -> Result<PromotionOfferInput, CommerceServiceError> {
+    let scope = RedemptionScopeConfig::new(
+        &input.redemption_scope,
+        &input.redemption_organization_ids,
+        &input.redemption_city_codes,
+    )?;
+    let mut normalized = input.clone();
+    normalized.redemption_scope = scope.mode;
+    normalized.redemption_organization_ids = scope.organization_ids;
+    normalized.redemption_city_codes = scope.city_codes;
+    validate_offer(&normalized)?;
+    Ok(normalized)
+}
+
 /// Validates the monetary discount terms of one offer.
 ///
 /// `discount_type` is matched case-insensitively against a closed set; the
@@ -2204,6 +2227,9 @@ mod tests {
             display_name: "test offer".to_owned(),
             description: None,
             audience_scope: "all".to_owned(),
+            redemption_scope: "GLOBAL".to_owned(),
+            redemption_organization_ids: Vec::new(),
+            redemption_city_codes: Vec::new(),
             combinability: "EXCLUSIVE".to_owned(),
             goods_scope: "all".to_owned(),
             priority: 0,

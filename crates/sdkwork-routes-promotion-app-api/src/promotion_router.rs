@@ -127,6 +127,7 @@ struct CouponListQueryParams {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PromotionCodeRedemptionRequest {
+    city_code: Option<String>,
     code: Option<String>,
 }
 
@@ -139,6 +140,7 @@ struct ClaimPromotionUserCouponRequest {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ApplyPromotionDiscountRequest {
+    city_code: Option<String>,
     order_id: String,
     user_coupon_id: String,
 }
@@ -663,7 +665,8 @@ async fn apply_promotion_discount(
     ) {
         Ok(command) => command,
         Err(error) => return crate::api_response::map_service_error(ctx, error),
-    };
+    }
+    .with_city_code(body.city_code.as_deref());
 
     match state.store.apply_promotion_discount(command).await {
         Ok(item) => crate::api_response::success_item(ctx, map_promotion_user_coupon(item)),
@@ -749,6 +752,7 @@ async fn preview_promotion_code(
         Ok(subject) => subject,
         Err(message) => return crate::api_response::unauthorized(ctx, message),
     };
+    let city_code = request.city_code.clone();
     let code = match validate_promotion_code_redemption_request(request) {
         Ok(code) => code,
         Err(message) => return crate::api_response::validation(ctx, message),
@@ -763,7 +767,8 @@ async fn preview_promotion_code(
     ) {
         Ok(command) => command,
         Err(error) => return crate::api_response::map_service_error(ctx, error),
-    };
+    }
+    .with_city_code(city_code.as_deref());
     match state.store.preview_promotion_code(command).await {
         Ok(preview) => crate::api_response::success_item(ctx, map_redemption_preview(preview)),
         Err(error) => crate::api_response::map_service_error(ctx, error),
@@ -797,6 +802,7 @@ async fn redeem_promotion_code(
         Ok(value) => value,
         Err(response) => return response,
     };
+    let city_code = request.city_code.clone();
     let code = match validate_promotion_code_redemption_request(request) {
         Ok(code) => code,
         Err(message) => return crate::api_response::validation(ctx, message),
@@ -811,7 +817,8 @@ async fn redeem_promotion_code(
     ) {
         Ok(command) => command,
         Err(error) => return crate::api_response::map_service_error(ctx, error),
-    };
+    }
+    .with_city_code(city_code.as_deref());
 
     match state.store.redeem_promotion_code(command).await {
         Ok(outcome) => {

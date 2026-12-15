@@ -39,6 +39,7 @@ impl ClaimPromotionUserCouponCommand {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ApplyPromotionDiscountCommand {
+    pub city_code: Option<String>,
     pub idempotency_key: String,
     pub order_id: String,
     pub organization_id: Option<String>,
@@ -67,6 +68,7 @@ impl ApplyPromotionDiscountCommand {
 
         Ok(Self {
             idempotency_key: idempotency_key.trim().to_string(),
+            city_code: None,
             order_id: order_id.trim().to_string(),
             organization_id: organization_id
                 .map(str::trim)
@@ -77,6 +79,15 @@ impl ApplyPromotionDiscountCommand {
             tenant_id: tenant_id.trim().to_string(),
             user_coupon_id: user_coupon_id.trim().to_string(),
         })
+    }
+
+    /// Supplies the caller's current city for city-restricted coupons.
+    pub fn with_city_code(mut self, city_code: Option<&str>) -> Self {
+        self.city_code = city_code
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|value| value.to_uppercase());
+        self
     }
 }
 
@@ -127,6 +138,7 @@ impl ReversePromotionDiscountCommand {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PromotionCodeRedemptionCommand {
+    pub city_code: Option<String>,
     pub code: String,
     pub idempotency_key: String,
     pub organization_id: Option<String>,
@@ -151,6 +163,7 @@ impl PromotionCodeRedemptionCommand {
         crate::validation::require_non_empty("idempotency_key", idempotency_key)?;
 
         Ok(Self {
+            city_code: None,
             code: code.trim().to_string(),
             idempotency_key: idempotency_key.trim().to_string(),
             organization_id: organization_id
@@ -161,6 +174,15 @@ impl PromotionCodeRedemptionCommand {
             request_no: request_no.trim().to_string(),
             tenant_id: tenant_id.trim().to_string(),
         })
+    }
+
+    /// Supplies the caller's current city for city-restricted coupons.
+    pub fn with_city_code(mut self, city_code: Option<&str>) -> Self {
+        self.city_code = city_code
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|value| value.to_uppercase());
+        self
     }
 }
 

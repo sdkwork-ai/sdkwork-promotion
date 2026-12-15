@@ -30,7 +30,7 @@ WHERE tenant_id = $1 AND organization_id = $2
 "#;
 
 const POSTGRES_OFFER_COUNT_SQL: &str = "SELECT COUNT(*) FROM promotion_offer WHERE tenant_id = $1 AND organization_id = $2 AND deleted_at IS NULL AND ($3 = '%%' OR LOWER(display_name) LIKE $3 OR LOWER(COALESCE(offer_code, '')) LIKE $3) AND ($4 IS NULL OR status = $4)";
-const POSTGRES_OFFER_LIST_SQL: &str = "SELECT o.id, o.campaign_id, o.offer_no, o.offer_code, o.offer_type, o.audience_scope, o.combinability, o.goods_scope, o.display_name, o.description, o.priority, o.starts_at AS starts_at, o.ends_at AS ends_at, o.status, v.discount_type, v.discount_value AS discount_value, v.minimum_amount AS minimum_amount, v.maximum_discount_amount AS maximum_discount_amount, v.currency_code, v.rule_json AS rule_json, o.version, o.updated_at AS updated_at FROM promotion_offer o LEFT JOIN promotion_offer_version v ON v.id = o.current_offer_version_id AND v.tenant_id = o.tenant_id WHERE o.tenant_id = $1 AND o.organization_id = $2 AND o.deleted_at IS NULL AND ($3 = '%%' OR LOWER(o.display_name) LIKE $3 OR LOWER(COALESCE(o.offer_code, '')) LIKE $3) AND ($4 IS NULL OR o.status = $4) ORDER BY o.priority DESC, o.starts_at DESC LIMIT $5 OFFSET $6";
+const POSTGRES_OFFER_LIST_SQL: &str = "SELECT o.id, o.campaign_id, o.offer_no, o.offer_code, o.offer_type, o.audience_scope, o.redemption_scope, o.redemption_organization_ids_json, o.redemption_city_codes_json, o.combinability, o.goods_scope, o.display_name, o.description, o.priority, o.starts_at AS starts_at, o.ends_at AS ends_at, o.status, v.discount_type, v.discount_value AS discount_value, v.minimum_amount AS minimum_amount, v.maximum_discount_amount AS maximum_discount_amount, v.currency_code, v.rule_json AS rule_json, o.version, o.updated_at AS updated_at FROM promotion_offer o LEFT JOIN promotion_offer_version v ON v.id = o.current_offer_version_id AND v.tenant_id = o.tenant_id WHERE o.tenant_id = $1 AND o.organization_id = $2 AND o.deleted_at IS NULL AND ($3 = '%%' OR LOWER(o.display_name) LIKE $3 OR LOWER(COALESCE(o.offer_code, '')) LIKE $3) AND ($4 IS NULL OR o.status = $4) ORDER BY o.priority DESC, o.starts_at DESC LIMIT $5 OFFSET $6";
 
 
 
@@ -816,6 +816,13 @@ async fn list_offers(
                 offer_code: row.optional_string("offer_code")?,
                 offer_type: row.string("offer_type")?,
                 audience_scope: row.string("audience_scope")?,
+                redemption_scope: row.string("redemption_scope")?,
+                redemption_organization_ids: parse_scope_string_list(
+                    &row.string("redemption_organization_ids_json")?,
+                )?,
+                redemption_city_codes: parse_scope_string_list(
+                    &row.string("redemption_city_codes_json")?,
+                )?,
                 combinability: row.string("combinability")?,
                 goods_scope: row.string("goods_scope")?,
                 display_name: row.string("display_name")?,
@@ -838,6 +845,15 @@ async fn list_offers(
         })
         .collect::<Result<Vec<_>, CommerceServiceError>>()?;
     Ok(PromotionAdminPage { items, total_items })
+}
+
+fn parse_scope_string_list(raw: &str) -> Result<Vec<String>, CommerceServiceError> {
+    if raw.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_str::<Vec<String>>(raw).map_err(|error| {
+        CommerceServiceError::storage(format!("invalid offer redemption scope JSON: {error}"))
+    })
 }
 
 async fn list_coupon_stocks(

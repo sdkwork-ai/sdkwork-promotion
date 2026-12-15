@@ -15,7 +15,7 @@ export interface PromotionRedemptionAttempt {
   /** Closed outcome vocabulary. */
   outcome: 'succeeded' | 'failed';
   /** Closed failure taxonomy; always present when `outcome` is `failed` and null when it is `succeeded`. */
-  failureCode?: 'code_unavailable' | 'code_organization_mismatch' | 'code_not_started' | 'code_expired' | 'code_disabled' | 'issue_limit_reached' | 'code_already_redeemed' | 'code_already_redeemed_by_subject' | 'per_user_limit_reached' | 'idempotency_conflict' | 'redemption_in_progress' | 'benefit_invalid' | 'rate_limited' | 'coupon_not_redeemable' | 'coupon_expired' | 'audience_not_eligible' | 'benefit_delivery_failed' | 'benefit_changed' | 'internal_error' | null;
+  failureCode?: 'code_unavailable' | 'code_organization_mismatch' | 'code_not_started' | 'code_expired' | 'code_disabled' | 'issue_limit_reached' | 'code_already_redeemed' | 'code_already_redeemed_by_subject' | 'per_user_limit_reached' | 'idempotency_conflict' | 'redemption_in_progress' | 'benefit_invalid' | 'rate_limited' | 'coupon_not_redeemable' | 'coupon_expired' | 'audience_not_eligible' | 'benefit_delivery_failed' | 'benefit_changed' | 'internal_error' | null | 'city_required' | 'city_not_eligible';
   /** Human-readable rejection message, truncated to 512 characters. Classification lives in the failure code, so clients must not parse this text. */
   failureDetail?: string | null;
   /** Granted benefit kind on success (`points_credit`, `token_bank_credit`, `cash_credit`, `subscription`). */

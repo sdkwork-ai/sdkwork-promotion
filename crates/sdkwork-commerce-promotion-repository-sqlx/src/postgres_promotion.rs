@@ -9,7 +9,8 @@ use sdkwork_commerce_promotion_service::{
     PromotionCodeRedemptionOutcome, PromotionCodeRedemptionPreview, PromotionCouponBenefit,
     PromotionMemberCard, PromotionOfferCatalogItem, PromotionOfferCatalogQuery,
     PromotionOrderCouponBenefit, PromotionOrderCouponBenefitKind, PromotionSubscriptionPeriod,
-    PromotionUserCouponItem, PromotionUserCouponListQuery, RetrieveMemberCardQuery,
+    PromotionUserCouponItem, PromotionUserCouponListQuery, RedemptionScopeConfig,
+    RetrieveMemberCardQuery,
     ReversePromotionDiscountCommand, DISCOUNT_APPLICATION_AUDIT_AGGREGATE_TYPE,
     DISCOUNT_APPLICATION_RELEASE_AUDIT_ACTION,
 };
@@ -118,6 +119,7 @@ struct ClaimPromotion {
     /// `promotion_offer.audience_scope`; non-ALL values are checked against the
     /// owner's paid order history at claim time.
     audience_scope: String,
+    scope: OfferRedemptionScope,
     expires_at: Option<String>,
 }
 
@@ -146,9 +148,122 @@ struct RedeemPromotion {
     /// `promotion_offer.audience_scope`; `ALL`, `NEW_USER`, or
     /// `RETURNING_USER`. Non-ALL values are checked against paid order history.
     audience_scope: String,
+    scope: OfferRedemptionScope,
     code_max_claims: i64,
     code_claimed_quantity: i64,
     expires_at: Option<String>,
+}
+
+/// The persisted redemption-scope columns of one offer.
+#[derive(Debug, Clone)]
+struct OfferRedemptionScope {
+    owner_organization_id: String,
+    mode: String,
+    organization_ids_json: String,
+    city_codes_json: String,
+}
+
+impl OfferRedemptionScope {
+    fn from_row(row: &sqlx::postgres::PgRow) -> Self {
+        Self {
+            owner_organization_id: string_cell(row, "offer_organization_id"),
+            mode: string_cell(row, "redemption_scope"),
+            organization_ids_json: string_cell(row, "redemption_organization_ids_json"),
+            city_codes_json: string_cell(row, "redemption_city_codes_json"),
+        }
+    }
+
+    fn config(&self) -> Result<RedemptionScopeConfig, CommerceServiceError> {
+        let organization_ids = parse_scope_json_list(
+            &self.organization_ids_json,
+            "redemption organization ids",
+        )?;
+        let city_codes =
+            parse_scope_json_list(&self.city_codes_json, "redemption city codes")?;
+        RedemptionScopeConfig::new(&self.mode, &organization_ids, &city_codes).map_err(|error| {
+            CommerceServiceError::storage(format!(
+                "invalid offer redemption scope: {}",
+                error.message()
+            ))
+        })
+    }
+
+    fn ensure_organization_allowed(
+        &self,
+        current_organization_id: Option<&str>,
+    ) -> Result<(), CommerceServiceError> {
+        let config = self.config()?;
+        if config.organization_allows(&self.owner_organization_id, current_organization_id) {
+            return Ok(());
+        }
+        Err(
+            CommerceServiceError::conflict(
+                "promotion code belongs to a different organization",
+            )
+            .with_promotion_code_redemption_failure(
+                PromotionCodeRedemptionFailure::CodeOrganizationMismatch,
+            ),
+        )
+    }
+
+    fn ensure_redemption_allowed(
+        &self,
+        current_organization_id: Option<&str>,
+        city_code: Option<&str>,
+    ) -> Result<(), CommerceServiceError> {
+        self.ensure_organization_allowed(current_organization_id)?;
+        let config = self.config()?;
+        if !config.city_is_restricted() {
+            return Ok(());
+        }
+        let city_code = city_code
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_uppercase);
+        let Some(city_code) = city_code else {
+            return Err(
+                CommerceServiceError::conflict("promotion code requires a cityCode to redeem")
+                    .with_promotion_code_redemption_failure(
+                        PromotionCodeRedemptionFailure::CityRequired,
+                    ),
+            );
+        };
+        if config.city_allows(Some(&city_code)) {
+            return Ok(());
+        }
+        Err(
+            CommerceServiceError::conflict("promotion code is not available in this city")
+                .with_promotion_code_redemption_failure(
+                    PromotionCodeRedemptionFailure::CityNotEligible,
+                ),
+        )
+    }
+}
+
+fn parse_scope_json_list(
+    raw: &str,
+    field: &str,
+) -> Result<Vec<String>, CommerceServiceError> {
+    if raw.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_str::<Vec<String>>(raw).map_err(|error| {
+        CommerceServiceError::storage(format!("invalid {field} JSON: {error}"))
+    })
+}
+
+/// SQL predicate: may the current organization see/claim this offer?
+///
+/// `organization_param` is a bound SQL placeholder holding the already
+/// normalized organization binding (`'0'` for tenant-level callers).
+fn offer_visible_to_organization_sql(offer_alias: &str, organization_param: &str) -> String {
+    let scope = format!("UPPER(COALESCE({offer_alias}.redemption_scope, 'GLOBAL'))");
+    let organizations = format!(
+        "COALESCE(NULLIF({offer_alias}.redemption_organization_ids_json, ''), '[]')::jsonb"
+    );
+    format!(
+        "({scope} = 'GLOBAL' OR ({scope} = 'CURRENT_ORGANIZATION' AND {offer_alias}.organization_id = CAST({organization_param} AS TEXT)) OR ({scope} = 'SPECIFIED_ORGANIZATIONS' AND {organizations} ? CAST({organization_param} AS TEXT)))"
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -550,7 +665,7 @@ fn user_coupon_benefit_display(
         &self,
         query: PromotionUserCouponListQuery,
     ) -> Result<Vec<PromotionUserCouponItem>, CommerceServiceError> {
-        let rows = sqlx::query(
+        let sql = format!(
             r#"
             SELECT c.id,
                    COALESCE(NULLIF(c.coupon_code, ''), '-') AS code,
@@ -563,27 +678,32 @@ fn user_coupon_benefit_display(
             JOIN promotion_offer_version v
               ON v.tenant_id = c.tenant_id
              AND v.id = c.offer_version_id
+            JOIN promotion_offer o
+              ON o.tenant_id = c.tenant_id
+             AND o.id = c.offer_id
             LEFT JOIN promotion_discount_application a
               ON a.tenant_id = c.tenant_id
              AND a.user_coupon_id = c.id
              AND a.subject_type = c.subject_type
              AND a.subject_id = c.subject_id
             WHERE c.tenant_id = CAST($1 AS TEXT)
-              AND ((c.organization_id = CAST($2 AS TEXT)) OR (c.organization_id = '0' AND $2 IS NULL))
+              AND {scope}
               AND c.subject_type = $3
               AND c.subject_id = CAST($4 AS TEXT)
               AND ($5 IS NULL OR c.status = $5)
             ORDER BY COALESCE(a.applied_at, c.redeemed_at, c.claimed_at, c.created_at) DESC NULLS LAST, c.id DESC
             "#,
-        )
-        .bind(&query.tenant_id)
-        .bind(query.organization_id.as_deref())
-        .bind(USER_SUBJECT_TYPE)
-        .bind(&query.owner_user_id)
-        .bind(query.status.as_deref())
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|error| store_error("failed to list current user coupons", error))?;
+            scope = offer_visible_to_organization_sql("o", "$2"),
+        );
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+            .bind(&query.tenant_id)
+            .bind(organization_binding(query.organization_id.as_deref()))
+            .bind(USER_SUBJECT_TYPE)
+            .bind(&query.owner_user_id)
+            .bind(query.status.as_deref())
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|error| store_error("failed to list current user coupons", error))?;
 
         rows.iter()
             .map(|row| {
@@ -653,7 +773,7 @@ fn user_coupon_benefit_display(
                   AND ({claim_not_ended})
             ) s ON TRUE
             WHERE o.tenant_id = CAST($1 AS TEXT)
-              AND o.organization_id = CAST($2 AS TEXT)
+              AND {scope}
               AND o.deleted_at IS NULL
               AND o.status = 'active'
               AND ({offer_started})
@@ -665,6 +785,7 @@ fn user_coupon_benefit_display(
             claim_not_ended = timestamps::window_not_ended("st.claim_ends_at"),
             offer_started = timestamps::window_started("o.starts_at"),
             offer_not_ended = timestamps::window_not_ended("o.ends_at"),
+            scope = offer_visible_to_organization_sql("o", "$2"),
         );
         let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(&query.tenant_id)
@@ -738,13 +859,11 @@ fn user_coupon_benefit_display(
             FROM promotion_campaign
             WHERE id = CAST($1 AS TEXT)
               AND tenant_id = CAST($2 AS TEXT)
-              AND organization_id = CAST($3 AS TEXT)
               AND status NOT IN ('draft', 'archived', 'cancelled')
             "#,
         )
         .bind(campaign_id)
         .bind(&query.tenant_id)
-        .bind(organization_id)
         .fetch_optional(&self.pool)
         .await
         .map_err(|error| store_error("failed to load promotion campaign", error))?;
@@ -789,7 +908,7 @@ fn user_coupon_benefit_display(
                   AND st.status = 'active'
             ) s ON TRUE
             WHERE o.tenant_id = CAST($1 AS TEXT)
-              AND o.organization_id = CAST($2 AS TEXT)
+              AND {scope}
               AND o.campaign_id = CAST($3 AS TEXT)
               AND o.deleted_at IS NULL
               -- Only published offers are public: a draft or disabled offer is an
@@ -801,6 +920,7 @@ fn user_coupon_benefit_display(
             offer_not_ended = window_not_ended("o.ends_at"),
             claim_started = window_started("s.claim_starts_at"),
             claim_not_ended = window_not_ended("s.claim_ends_at"),
+            scope = offer_visible_to_organization_sql("o", "$2"),
         );
         let offer_rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(&query.tenant_id)
@@ -817,7 +937,6 @@ fn user_coupon_benefit_display(
                     SELECT DISTINCT uc.offer_id AS offer_id
                     FROM promotion_user_coupon uc
                     WHERE uc.tenant_id = CAST($1 AS TEXT)
-                      AND uc.organization_id = CAST($2 AS TEXT)
                       AND uc.subject_type = $3
                       AND uc.subject_id = CAST($4 AS TEXT)
                       AND uc.status NOT IN ('disabled', 'expired')
@@ -2063,6 +2182,10 @@ struct DiscountApplyCoupon {
     goods_scope: String,
     /// `promotion_offer.audience_scope`; checked against paid order history.
     audience_scope: String,
+    /// Owner organization and redemption scope of the offer this wallet coupon
+    /// belongs to. Wallet rows stay valid across organizations when the offer
+    /// itself is global or explicitly includes the current organization.
+    scope: OfferRedemptionScope,
     status: String,
     /// The hard-cap budget account of the stock this coupon belongs to.
     ///
@@ -2437,6 +2560,10 @@ async fn load_user_coupon_for_discount_apply(
                COALESCE(o.combinability, 'EXCLUSIVE') AS combinability,
                COALESCE(o.goods_scope, 'ALL') AS goods_scope,
                COALESCE(o.audience_scope, 'ALL') AS audience_scope,
+               o.organization_id AS offer_organization_id,
+               COALESCE(o.redemption_scope, 'GLOBAL') AS redemption_scope,
+               COALESCE(o.redemption_organization_ids_json, '[]') AS redemption_organization_ids_json,
+               COALESCE(o.redemption_city_codes_json, '[]') AS redemption_city_codes_json,
                c.status,
                b.id AS budget_account_id
         FROM promotion_user_coupon c
@@ -2450,11 +2577,10 @@ async fn load_user_coupon_for_discount_apply(
           ON b.tenant_id = c.tenant_id
          AND b.stock_id = c.stock_id
         WHERE c.tenant_id = CAST($1 AS TEXT)
-          AND ((c.organization_id = CAST($2 AS TEXT)) OR (c.organization_id = '0' AND $3 IS NULL))
-          AND c.id = CAST($4 AS TEXT)
-          AND c.owner_user_id = CAST($5 AS TEXT)
-          AND c.subject_type = $6
-          AND c.subject_id = CAST($7 AS TEXT)
+          AND c.id = CAST($2 AS TEXT)
+          AND c.owner_user_id = CAST($3 AS TEXT)
+          AND c.subject_type = $4
+          AND c.subject_id = CAST($5 AS TEXT)
           AND {valid_from}
           AND {valid_until}
         LIMIT 1
@@ -2465,8 +2591,6 @@ async fn load_user_coupon_for_discount_apply(
     );
     let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(&command.tenant_id)
-    .bind(command.organization_id.as_deref())
-    .bind(command.organization_id.as_deref())
     .bind(&command.user_coupon_id)
     .bind(&command.owner_user_id)
     .bind(USER_SUBJECT_TYPE)
@@ -2475,6 +2599,11 @@ async fn load_user_coupon_for_discount_apply(
     .await
     .map_err(|error| store_error("failed to load user coupon for discount apply", error))?
     .ok_or_else(|| CommerceServiceError::not_found("user coupon was not found"))?;
+    let scope = OfferRedemptionScope::from_row(&row);
+    scope.ensure_redemption_allowed(
+        command.organization_id.as_deref(),
+        command.city_code.as_deref(),
+    )?;
 
     Ok(DiscountApplyCoupon {
         id: string_cell(&row, "id"),
@@ -2489,6 +2618,7 @@ async fn load_user_coupon_for_discount_apply(
         combinability: string_cell(&row, "combinability"),
         goods_scope: string_cell(&row, "goods_scope"),
         audience_scope: string_cell(&row, "audience_scope"),
+        scope,
         status: string_cell(&row, "status"),
         budget_account_id: optional_string_cell(&row, "budget_account_id"),
     })
@@ -2510,6 +2640,10 @@ async fn load_user_coupon_for_discount_reverse(
                COALESCE(o.combinability, 'EXCLUSIVE') AS combinability,
                COALESCE(o.goods_scope, 'ALL') AS goods_scope,
                COALESCE(o.audience_scope, 'ALL') AS audience_scope,
+               o.organization_id AS offer_organization_id,
+               COALESCE(o.redemption_scope, 'GLOBAL') AS redemption_scope,
+               COALESCE(o.redemption_organization_ids_json, '[]') AS redemption_organization_ids_json,
+               COALESCE(o.redemption_city_codes_json, '[]') AS redemption_city_codes_json,
                c.status,
                a.budget_account_id
         FROM promotion_user_coupon c
@@ -2524,17 +2658,14 @@ async fn load_user_coupon_for_discount_reverse(
          AND a.user_coupon_id = c.id
          AND LOWER(COALESCE(a.status, '')) IN ('applied', 'settled')
         WHERE c.tenant_id = CAST($1 AS TEXT)
-          AND ((c.organization_id = CAST($2 AS TEXT)) OR (c.organization_id = '0' AND $3 IS NULL))
-          AND c.id = CAST($4 AS TEXT)
-          AND c.owner_user_id = CAST($5 AS TEXT)
-          AND c.subject_type = $6
-          AND c.subject_id = CAST($7 AS TEXT)
+          AND c.id = CAST($2 AS TEXT)
+          AND c.owner_user_id = CAST($3 AS TEXT)
+          AND c.subject_type = $4
+          AND c.subject_id = CAST($5 AS TEXT)
         LIMIT 1
        "#,
     )
     .bind(&command.tenant_id)
-    .bind(command.organization_id.as_deref())
-    .bind(command.organization_id.as_deref())
     .bind(&command.user_coupon_id)
     .bind(&command.owner_user_id)
     .bind(USER_SUBJECT_TYPE)
@@ -2561,6 +2692,7 @@ async fn load_user_coupon_for_discount_reverse(
         combinability: string_cell(&row, "combinability"),
         goods_scope: string_cell(&row, "goods_scope"),
         audience_scope: string_cell(&row, "audience_scope"),
+        scope: OfferRedemptionScope::from_row(&row),
         status: string_cell(&row, "status"),
         // Informational only: the reversal releases the budget from the locked
         // application row (which is authoritative), not from this unlocked join.
@@ -3570,6 +3702,10 @@ fn redeem_load_sql(code_predicate: &str) -> String {
                COALESCE(s.claimed_quantity, 0) AS stock_claimed_quantity,
                COALESCE(s.per_user_limit, 1) AS per_user_limit,
                COALESCE(o.audience_scope, 'ALL') AS audience_scope,
+               o.organization_id AS offer_organization_id,
+               COALESCE(o.redemption_scope, 'GLOBAL') AS redemption_scope,
+               COALESCE(o.redemption_organization_ids_json, '[]') AS redemption_organization_ids_json,
+               COALESCE(o.redemption_city_codes_json, '[]') AS redemption_city_codes_json,
                COALESCE(pc.max_claims, 1) AS code_max_claims,
                COALESCE(pc.claimed_quantity, 0) AS code_claimed_quantity,
                {expires_at} AS expires_at
@@ -3584,7 +3720,6 @@ fn redeem_load_sql(code_predicate: &str) -> String {
           ON v.tenant_id = pc.tenant_id
          AND v.id = s.offer_version_id
         WHERE pc.tenant_id = CAST($1 AS TEXT)
-          AND ((pc.organization_id = CAST($2 AS TEXT)) OR (pc.organization_id = '0' AND $2 IS NULL))
           AND {code_predicate}
           AND pc.status = 'active'
           AND s.status = 'active'
@@ -3597,7 +3732,11 @@ fn redeem_load_sql(code_predicate: &str) -> String {
           AND {stock_not_ended}
           AND {offer_started}
           AND {offer_not_ended}
-        ORDER BY pc.organization_id DESC NULLS LAST, pc.id ASC
+        ORDER BY CASE
+                     WHEN pc.organization_id = COALESCE(CAST($2 AS TEXT), '0') THEN 0
+                     ELSE 1
+                 END,
+                 pc.id ASC
         LIMIT 1
         FOR UPDATE OF pc, s
         "#,
@@ -3643,6 +3782,10 @@ async fn load_claimed_user_coupon_for_redeem(
                CAST(COALESCE(s.claimed_quantity, 0) AS BIGINT) AS stock_claimed_quantity,
                COALESCE(s.per_user_limit, 1) AS per_user_limit,
                COALESCE(o.audience_scope, 'ALL') AS audience_scope,
+               o.organization_id AS offer_organization_id,
+               COALESCE(o.redemption_scope, 'GLOBAL') AS redemption_scope,
+               COALESCE(o.redemption_organization_ids_json, '[]') AS redemption_organization_ids_json,
+               COALESCE(o.redemption_city_codes_json, '[]') AS redemption_city_codes_json,
                c.status,
                CAST(c.expires_at AS TEXT) AS expires_at
         FROM promotion_user_coupon c
@@ -3653,11 +3796,14 @@ async fn load_claimed_user_coupon_for_redeem(
         JOIN promotion_offer_version v
           ON v.tenant_id = c.tenant_id AND v.id = c.offer_version_id
         WHERE c.tenant_id = CAST($1 AS TEXT)
-          AND ((c.organization_id = CAST($2 AS TEXT)) OR (c.organization_id = '0' AND $2 IS NULL))
           AND c.subject_type = $3
           AND c.subject_id = CAST($4 AS TEXT)
           AND UPPER(BTRIM(c.coupon_code)) = UPPER(BTRIM($5))
-        ORDER BY c.created_at ASC, c.id ASC
+        ORDER BY CASE
+                     WHEN c.organization_id = COALESCE(CAST($2 AS TEXT), '0') THEN 0
+                     ELSE 1
+                 END,
+                 c.created_at ASC, c.id ASC
         LIMIT 1
         FOR UPDATE OF c, s
         "#;
@@ -3708,6 +3854,7 @@ async fn load_claimed_user_coupon_for_redeem(
         existing_user_coupon_code: Some(string_cell(&row, "existing_user_coupon_code")),
         per_user_limit: integer_cell(&row, "per_user_limit"),
         audience_scope: string_cell(&row, "audience_scope"),
+        scope: OfferRedemptionScope::from_row(&row),
         // A claimed coupon already consumed one code slot at claim time; the
         // code-level cap must not be applied a second time at redemption.
         code_max_claims: 0,
@@ -3778,6 +3925,7 @@ async fn load_promotion_for_redeem(
         existing_user_coupon_code: None,
         per_user_limit: integer_cell(&row, "per_user_limit"),
         audience_scope: string_cell(&row, "audience_scope"),
+        scope: OfferRedemptionScope::from_row(&row),
         code_max_claims: integer_cell(&row, "code_max_claims"),
         code_claimed_quantity: integer_cell(&row, "code_claimed_quantity"),
         expires_at: optional_string_cell(&row, "expires_at"),
@@ -3786,7 +3934,7 @@ async fn load_promotion_for_redeem(
 
 #[derive(Debug)]
 struct PromotionCodeAvailability {
-    organization_id: String,
+    scope: OfferRedemptionScope,
     code_status: String,
     stock_present: bool,
     stock_status: String,
@@ -3802,11 +3950,6 @@ struct PromotionCodeAvailability {
     offer_not_ended: bool,
 }
 
-fn organization_scope_matches(current: Option<&str>, target: &str) -> bool {
-    let target = target.trim();
-    target == "0" || current.map(str::trim) == Some(target)
-}
-
 fn is_expired_status(status: &str) -> bool {
     matches!(status.trim(), "expired" | "ended")
 }
@@ -3814,23 +3957,24 @@ fn is_expired_status(status: &str) -> bool {
 fn unavailable_promotion_code_error(
     current_organization_id: Option<&str>,
     availability: Option<&PromotionCodeAvailability>,
-) -> CommerceServiceError {
+) -> Result<CommerceServiceError, CommerceServiceError> {
     let Some(row) = availability else {
-        return CommerceServiceError::conflict("promotion code is invalid or unavailable")
+        return Ok(CommerceServiceError::conflict("promotion code is invalid or unavailable")
             .with_promotion_code_redemption_failure(
                 PromotionCodeRedemptionFailure::CodeUnavailable,
-            );
+            ));
     };
-    if !organization_scope_matches(current_organization_id, &row.organization_id) {
+    let scope = row.scope.config()?;
+    if !scope.organization_allows(&row.scope.owner_organization_id, current_organization_id) {
         // A caller that already has the code may be told that it belongs to
         // another organization so they can switch scope. Codes in another
         // tenant are still indistinguishable from an unknown code.
-        return CommerceServiceError::conflict(
+        return Ok(CommerceServiceError::conflict(
             "promotion code belongs to a different organization",
         )
         .with_promotion_code_redemption_failure(
             PromotionCodeRedemptionFailure::CodeOrganizationMismatch,
-        );
+        ));
     }
     let code_status = row.code_status.trim();
     let stock_status = row.stock_status.trim();
@@ -3843,16 +3987,16 @@ fn unavailable_promotion_code_error(
         || !matches!(stock_status, "active" | "expired" | "ended")
         || !matches!(offer_status, "active" | "expired" | "ended");
     if disabled {
-        return CommerceServiceError::conflict("promotion code is disabled")
+        return Ok(CommerceServiceError::conflict("promotion code is disabled")
             .with_promotion_code_redemption_failure(
                 PromotionCodeRedemptionFailure::CodeDisabled,
-            );
+            ));
     }
     if !row.code_started || !row.stock_started || !row.offer_started {
-        return CommerceServiceError::conflict("promotion code is not active yet")
+        return Ok(CommerceServiceError::conflict("promotion code is not active yet")
             .with_promotion_code_redemption_failure(
                 PromotionCodeRedemptionFailure::CodeNotStarted,
-            );
+            ));
     }
     if is_expired_status(code_status)
         || is_expired_status(stock_status)
@@ -3861,13 +4005,13 @@ fn unavailable_promotion_code_error(
         || !row.stock_not_ended
         || !row.offer_not_ended
     {
-        return CommerceServiceError::conflict("promotion code has expired")
+        return Ok(CommerceServiceError::conflict("promotion code has expired")
             .with_promotion_code_redemption_failure(
                 PromotionCodeRedemptionFailure::CodeExpired,
-            );
+            ));
     }
-    CommerceServiceError::conflict("promotion code is invalid or unavailable")
-        .with_promotion_code_redemption_failure(PromotionCodeRedemptionFailure::CodeUnavailable)
+    Ok(CommerceServiceError::conflict("promotion code is invalid or unavailable")
+        .with_promotion_code_redemption_failure(PromotionCodeRedemptionFailure::CodeUnavailable))
 }
 
 /// The primary lookup intentionally fails closed when organization, status, or
@@ -3882,7 +4026,10 @@ async fn diagnose_unavailable_promotion_code(
 ) -> Result<CommerceServiceError, CommerceServiceError> {
     let sql = format!(
         r#"
-        SELECT pc.organization_id,
+        SELECT o.organization_id AS offer_organization_id,
+               COALESCE(o.redemption_scope, 'GLOBAL') AS redemption_scope,
+               COALESCE(o.redemption_organization_ids_json, '[]') AS redemption_organization_ids_json,
+               COALESCE(o.redemption_city_codes_json, '[]') AS redemption_city_codes_json,
                pc.status AS code_status,
                (s.id IS NOT NULL) AS stock_present,
                COALESCE(s.status, '') AS stock_status,
@@ -3935,7 +4082,7 @@ async fn diagnose_unavailable_promotion_code(
         .await
         .map_err(|error| store_error("failed to diagnose promotion code availability", error))?;
     let availability = row.map(|row| PromotionCodeAvailability {
-        organization_id: string_cell(&row, "organization_id"),
+        scope: OfferRedemptionScope::from_row(&row),
         code_status: string_cell(&row, "code_status"),
         stock_present: boolean_cell(&row, "stock_present"),
         stock_status: string_cell(&row, "stock_status"),
@@ -3950,10 +4097,10 @@ async fn diagnose_unavailable_promotion_code(
         offer_started: boolean_cell(&row, "offer_started"),
         offer_not_ended: boolean_cell(&row, "offer_not_ended"),
     });
-    Ok(unavailable_promotion_code_error(
+    unavailable_promotion_code_error(
         command.organization_id.as_deref(),
         availability.as_ref(),
-    ))
+    )
 }
 
 /// Hash-miss fallback for [`load_promotion_for_redeem`].
@@ -4107,6 +4254,12 @@ async fn ensure_promotion_can_be_redeemed(
     command: &PromotionCodeRedemptionCommand,
     promotion: &RedeemPromotion,
 ) -> Result<(), CommerceServiceError> {
+    promotion
+        .scope
+        .ensure_redemption_allowed(
+            command.organization_id.as_deref(),
+            command.city_code.as_deref(),
+        )?;
     let requires_stock_quantity = promotion_requires_stock_quantity(promotion);
     let existing_user_coupon_id = promotion.existing_user_coupon_id.as_deref();
     if existing_user_coupon_id.is_none() {
@@ -4151,16 +4304,14 @@ async fn ensure_promotion_can_be_redeemed(
             SELECT COUNT(1)
             FROM promotion_user_coupon
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
-              AND subject_type = $3
-              AND subject_id = CAST($4 AS TEXT)
-              AND offer_id = $5
-              AND id <> CAST($6 AS TEXT)
+              AND subject_type = $2
+              AND subject_id = CAST($3 AS TEXT)
+              AND offer_id = $4
+              AND id <> CAST($5 AS TEXT)
               AND LOWER(COALESCE(status, '')) NOT IN ('expired', 'disabled', 'voided', 'cancelled')
             "#,
         )
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
         .bind(USER_SUBJECT_TYPE)
         .bind(&command.owner_user_id)
         .bind(&promotion.offer_id)
@@ -4174,15 +4325,13 @@ async fn ensure_promotion_can_be_redeemed(
             SELECT COUNT(1)
             FROM promotion_user_coupon
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
-              AND subject_type = $3
-              AND subject_id = CAST($4 AS TEXT)
-              AND code_id = $5
+              AND subject_type = $2
+              AND subject_id = CAST($3 AS TEXT)
+              AND code_id = $4
               AND LOWER(COALESCE(status, '')) NOT IN ('expired', 'disabled', 'voided', 'cancelled')
             "#,
         )
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
         .bind(USER_SUBJECT_TYPE)
         .bind(&command.owner_user_id)
         .bind(&promotion.code_id)
@@ -4233,15 +4382,13 @@ async fn subject_already_redeemed_code(
         SELECT COUNT(1)
         FROM promotion_user_coupon
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
-          AND subject_type = $3
-          AND subject_id = CAST($4 AS TEXT)
-          AND code_id = $5
+          AND subject_type = $2
+          AND subject_id = CAST($3 AS TEXT)
+          AND code_id = $4
           AND LOWER(COALESCE(status, '')) = 'redeemed'
         "#,
     )
     .bind(&command.tenant_id)
-    .bind(command.organization_id.as_deref())
     .bind(USER_SUBJECT_TYPE)
     .bind(&command.owner_user_id)
     .bind(code_id)
@@ -4960,6 +5107,10 @@ async fn load_promotion_for_claim(
                COALESCE(s.claimed_quantity, 0) AS stock_claimed_quantity,
                COALESCE(s.per_user_limit, 1) AS per_user_limit,
                COALESCE(o.audience_scope, 'ALL') AS audience_scope,
+               o.organization_id AS offer_organization_id,
+               COALESCE(o.redemption_scope, 'GLOBAL') AS redemption_scope,
+               COALESCE(o.redemption_organization_ids_json, '[]') AS redemption_organization_ids_json,
+               COALESCE(o.redemption_city_codes_json, '[]') AS redemption_city_codes_json,
                TO_CHAR(COALESCE({stock_expiry}, {offer_expiry}) AT TIME ZONE 'UTC',
                        'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expires_at
         FROM promotion_offer o
@@ -4970,8 +5121,7 @@ async fn load_promotion_for_claim(
           ON v.tenant_id = s.tenant_id
          AND v.id = s.offer_version_id
         WHERE o.tenant_id = CAST($1 AS TEXT)
-          AND ((o.organization_id = CAST($2 AS TEXT)) OR (o.organization_id = '0' AND $3 IS NULL))
-          AND o.id = CAST($4 AS TEXT)
+          AND o.id = CAST($2 AS TEXT)
           AND o.status = 'active'
           AND o.deleted_at IS NULL
           AND s.status = 'active'
@@ -4993,13 +5143,14 @@ async fn load_promotion_for_claim(
     );
     let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
     .bind(&command.tenant_id)
-    .bind(command.organization_id.as_deref())
-    .bind(command.organization_id.as_deref())
     .bind(&command.offer_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| store_error("failed to load promotion offer for claim", error))?
     .ok_or_else(|| CommerceServiceError::conflict("promotion offer is invalid or unavailable"))?;
+
+    let scope = OfferRedemptionScope::from_row(&row);
+    scope.ensure_organization_allowed(command.organization_id.as_deref())?;
 
     Ok(ClaimPromotion {
         stock_id: string_cell(&row, "stock_id"),
@@ -5013,6 +5164,7 @@ async fn load_promotion_for_claim(
         stock_claimed_quantity: integer_cell(&row, "stock_claimed_quantity"),
         per_user_limit: integer_cell(&row, "per_user_limit"),
         audience_scope: string_cell(&row, "audience_scope"),
+        scope,
         expires_at: optional_string_cell(&row, "expires_at"),
     })
 }
@@ -5035,17 +5187,14 @@ async fn ensure_promotion_offer_can_be_claimed(
         SELECT COUNT(1)
         FROM promotion_user_coupon
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
-          AND subject_type = $4
-          AND subject_id = CAST($5 AS TEXT)
-          AND offer_id = $6
+          AND subject_type = $2
+          AND subject_id = CAST($3 AS TEXT)
+          AND offer_id = $4
           AND LOWER(COALESCE(status, '')) NOT IN ('expired', 'disabled', 'voided', 'cancelled')
 
 "#,
     )
     .bind(&command.tenant_id)
-    .bind(command.organization_id.as_deref())
-    .bind(command.organization_id.as_deref())
     .bind(USER_SUBJECT_TYPE)
     .bind(&command.owner_user_id)
     .bind(&promotion.offer_id)
@@ -5092,8 +5241,7 @@ async fn claim_pool_code_if_available(
                        'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expires_at
         FROM promotion_code
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
-          AND stock_id = $4
+          AND stock_id = $2
           AND status = 'active'
           AND claimed_quantity = 0
           AND {starts_at}
@@ -5109,8 +5257,6 @@ async fn claim_pool_code_if_available(
     );
     let row = sqlx::query(sqlx::AssertSqlSafe(pool_sql.as_str()))
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
-        .bind(command.organization_id.as_deref())
         .bind(&promotion.stock_id)
         .fetch_optional(&mut **tx)
     .await
@@ -5124,16 +5270,13 @@ async fn claim_pool_code_if_available(
                 SELECT 1
                 FROM promotion_code
                 WHERE tenant_id = CAST($1 AS TEXT)
-                  AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $3 IS NULL))
-                  AND stock_id = $4
+                  AND stock_id = $2
                   AND status = 'active'
             )
 
 "#,
         )
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
-        .bind(command.organization_id.as_deref())
         .bind(&promotion.stock_id)
         .fetch_one(&mut **tx)
         .await
@@ -5764,7 +5907,12 @@ mod tests {
 
     fn available_code_fixture() -> PromotionCodeAvailability {
         PromotionCodeAvailability {
-            organization_id: "org-current".to_owned(),
+            scope: OfferRedemptionScope {
+                owner_organization_id: "org-current".to_owned(),
+                mode: "GLOBAL".to_owned(),
+                organization_ids_json: "[]".to_owned(),
+                city_codes_json: "[]".to_owned(),
+            },
             code_status: "active".to_owned(),
             stock_present: true,
             stock_status: "active".to_owned(),
@@ -5785,10 +5933,10 @@ mod tests {
         current_organization_id: Option<&str>,
         availability: Option<&PromotionCodeAvailability>,
     ) -> CommerceServiceError {
-        stamp_redemption_failure(unavailable_promotion_code_error(
-            current_organization_id,
-            availability,
-        ))
+        stamp_redemption_failure(
+            unavailable_promotion_code_error(current_organization_id, availability)
+                .expect("diagnostic error"),
+        )
     }
 
     #[test]
@@ -5800,7 +5948,8 @@ mod tests {
         );
 
         let mut foreign = available_code_fixture();
-        foreign.organization_id = "org-other".to_owned();
+        foreign.scope.mode = "SPECIFIED_ORGANIZATIONS".to_owned();
+        foreign.scope.organization_ids_json = "[\"org-other\"]".to_owned();
         let mismatch = diagnostic_error(Some("org-current"), Some(&foreign));
         assert_eq!(
             mismatch.message(),
@@ -5811,10 +5960,10 @@ mod tests {
             Some(PromotionCodeRedemptionFailure::CodeOrganizationMismatch)
         );
 
-        // Tenant-shared codes remain visible in both tenant and organization
-        // sessions; the diagnosis must not report a false mismatch.
+        // A GLOBAL coupon owned by any organization is redeemable from the
+        // platform organization `0`; ownership must not become a restriction.
         let mut shared = available_code_fixture();
-        shared.organization_id = "0".to_owned();
+        shared.scope.owner_organization_id = "0".to_owned();
         assert_eq!(
             diagnostic_error(None, Some(&shared)).promotion_code_redemption_failure(),
             Some(PromotionCodeRedemptionFailure::CodeUnavailable)
@@ -5824,6 +5973,129 @@ mod tests {
                 .promotion_code_redemption_failure(),
             Some(PromotionCodeRedemptionFailure::CodeUnavailable)
         );
+    }
+
+    fn offer_scope_fixture(
+        owner_organization_id: &str,
+        mode: &str,
+        organization_ids_json: &str,
+        city_codes_json: &str,
+    ) -> OfferRedemptionScope {
+        OfferRedemptionScope {
+            owner_organization_id: owner_organization_id.to_owned(),
+            mode: mode.to_owned(),
+            organization_ids_json: organization_ids_json.to_owned(),
+            city_codes_json: city_codes_json.to_owned(),
+        }
+    }
+
+    #[test]
+    fn organization_created_global_coupon_is_redeemable_by_tenant_scope() {
+        // Regression: the issuer used to be treated as the only allowed
+        // redemption organization, so an organization-created coupon was
+        // rejected for organization_id=0 ("promotion code is invalid or
+        // unavailable"). Ownership and redemption scope are now separate.
+        let scope = offer_scope_fixture(
+            "390920000000000001",
+            "GLOBAL",
+            "[]",
+            "[]",
+        );
+        assert!(scope.ensure_redemption_allowed(None, None).is_ok());
+        assert!(scope
+            .ensure_redemption_allowed(Some("0"), None)
+            .is_ok());
+        assert!(scope
+            .ensure_redemption_allowed(Some("another-org"), None)
+            .is_ok());
+    }
+
+    #[test]
+    fn redemption_queries_decouple_offer_scope_from_issuer_organization() {
+        let sql = redeem_load_sql(REDEEM_BY_HASH_PREDICATE);
+        assert!(sql.contains("redemption_scope"));
+        assert!(sql.contains("redemption_organization_ids_json"));
+        assert!(sql.contains("redemption_city_codes_json"));
+        assert!(
+            !sql.contains(
+                "AND ((pc.organization_id = CAST($2 AS TEXT)) OR (pc.organization_id = '0' AND $2 IS NULL))"
+            ),
+            "redemption lookup must not equate the issuer with the only allowed organization"
+        );
+        let source = include_str!("postgres_promotion.rs");
+        let guard = section_until(
+            source,
+            "async fn ensure_promotion_can_be_redeemed(",
+            "/// True when this subject already holds a redeemed coupon",
+        );
+        assert!(guard.contains("ensure_redemption_allowed"));
+        let predicate = offer_visible_to_organization_sql("o", "$2");
+        assert!(predicate.contains("GLOBAL"));
+        assert!(predicate.contains("CURRENT_ORGANIZATION"));
+        assert!(predicate.contains("SPECIFIED_ORGANIZATIONS"));
+    }
+
+    #[test]
+    fn restricted_scope_modes_and_cities_return_precise_codes() {
+        let current = offer_scope_fixture(
+            "org-owner",
+            "CURRENT_ORGANIZATION",
+            "[]",
+            "[]",
+        );
+        assert!(current
+            .ensure_redemption_allowed(Some("org-owner"), None)
+            .is_ok());
+        let denied = current
+            .ensure_redemption_allowed(Some("0"), None)
+            .expect_err("organization 0 is outside CURRENT_ORGANIZATION");
+        assert_eq!(
+            denied.promotion_code_redemption_failure(),
+            Some(PromotionCodeRedemptionFailure::CodeOrganizationMismatch)
+        );
+
+        let specified = offer_scope_fixture(
+            "org-owner",
+            "SPECIFIED_ORGANIZATIONS",
+            "[\"0\",\"org-market\"]",
+            "[]",
+        );
+        assert!(specified
+            .ensure_redemption_allowed(Some("0"), None)
+            .is_ok());
+        assert!(specified
+            .ensure_redemption_allowed(Some("org-market"), None)
+            .is_ok());
+        assert!(specified
+            .ensure_redemption_allowed(Some("org-other"), None)
+            .is_err());
+
+        let city_scoped = offer_scope_fixture(
+            "org-owner",
+            "GLOBAL",
+            "[]",
+            "[\"110000\",\"SHANGHAI\"]",
+        );
+        let missing_city = city_scoped
+            .ensure_redemption_allowed(Some("0"), None)
+            .expect_err("city-restricted coupon needs a city");
+        assert_eq!(
+            missing_city.promotion_code_redemption_failure(),
+            Some(PromotionCodeRedemptionFailure::CityRequired)
+        );
+        let wrong_city = city_scoped
+            .ensure_redemption_allowed(Some("0"), Some("330100"))
+            .expect_err("unsupported city must be rejected");
+        assert_eq!(
+            wrong_city.promotion_code_redemption_failure(),
+            Some(PromotionCodeRedemptionFailure::CityNotEligible)
+        );
+        assert!(city_scoped
+            .ensure_redemption_allowed(Some("0"), Some("shanghai"))
+            .is_ok());
+        assert!(city_scoped
+            .ensure_redemption_allowed(Some("0"), Some("110000"))
+            .is_ok());
     }
 
     #[test]
@@ -6456,9 +6728,9 @@ mod tests {
             "async fn ensure_points_account(",
         );
         assert!(helper.contains("FROM promotion_user_coupon"));
-        assert!(helper.contains("AND code_id = $5"));
+        assert!(helper.contains("AND code_id = $4"));
         assert!(helper.contains("LOWER(COALESCE(status, '')) = 'redeemed'"));
-        assert!(helper.contains("subject_id = CAST($4 AS TEXT)"));
+        assert!(helper.contains("subject_id = CAST($3 AS TEXT)"));
     }
 
     #[test]

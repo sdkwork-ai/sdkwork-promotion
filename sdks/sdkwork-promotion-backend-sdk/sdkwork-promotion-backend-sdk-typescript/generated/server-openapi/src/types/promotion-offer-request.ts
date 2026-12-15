@@ -24,4 +24,10 @@ export interface PromotionOfferRequest {
   currencyCode: string;
   couponBenefit?: PromotionCouponBenefitRequest;
   version?: string;
+  /** Who may redeem the coupon. GLOBAL is the default, including organization-created coupons redeemed by the tenant-level organization 0. CURRENT_ORGANIZATION restricts redemption to the issuing organization. SPECIFIED_ORGANIZATIONS uses redemptionOrganizationIds. */
+  redemptionScope?: 'GLOBAL' | 'SPECIFIED_ORGANIZATIONS' | 'CURRENT_ORGANIZATION';
+  /** Allowed organization ids when redemptionScope is SPECIFIED_ORGANIZATIONS; may include 0 for tenant-level redemption. */
+  redemptionOrganizationIds?: string[];
+  /** Optional city allow-list. Empty means no city restriction; otherwise redemption requires a matching cityCode. */
+  redemptionCityCodes?: string[];
 }

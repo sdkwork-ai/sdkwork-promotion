@@ -29,3 +29,4 @@ export type { WalletPointsBalanceResult } from './wallet-points-balance-result';
 export type { WalletPointsHistoryResult } from './wallet-points-history-result';
 export type { PromotionsCampaignsRetrieveResult } from './promotions-campaigns-retrieve-result';
 export type { PromotionsUserCouponsClaimsCreateRequest } from './promotions-user-coupons-claims-create-request';
+export type { DiscountApplicationsCreateRequest } from './discount-applications-create-request';
