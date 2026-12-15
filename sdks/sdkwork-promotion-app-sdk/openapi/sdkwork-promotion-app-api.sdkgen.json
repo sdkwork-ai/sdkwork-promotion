@@ -1422,6 +1422,36 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Coupon redemption preview rejected. The numeric `ProblemDetail.code` identifies the exact cause; `detail`, `i18nKey`, and `traceId` are present. Stable domain codes: 61101 PROMOTION_CODE_UNAVAILABLE; 61102 PROMOTION_CODE_ORGANIZATION_MISMATCH; 61103 PROMOTION_CODE_NOT_STARTED; 61104 PROMOTION_CODE_EXPIRED; 61105 PROMOTION_CODE_DISABLED; 61106 PROMOTION_CODE_ISSUE_LIMIT_REACHED; 61107 PROMOTION_CODE_ALREADY_REDEEMED; 61108 PROMOTION_CODE_ALREADY_REDEEMED_BY_SUBJECT; 61109 PROMOTION_CODE_SUBJECT_LIMIT_REACHED; 61110 PROMOTION_CODE_IDEMPOTENCY_CONFLICT; 61111 PROMOTION_CODE_REDEMPTION_IN_PROGRESS; 61114 PROMOTION_CLAIMED_COUPON_NOT_REDEEMABLE; 61115 PROMOTION_CLAIMED_COUPON_EXPIRED; 61116 PROMOTION_CODE_AUDIENCE_NOT_ELIGIBLE; 61118 PROMOTION_CODE_BENEFIT_CHANGED."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Coupon benefit configuration is invalid. `ProblemDetail.code` is 61112 (PROMOTION_CODE_BENEFIT_INVALID)."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Coupon redemption rate limit exceeded. `ProblemDetail.code` is 61113 (PROMOTION_CODE_RATE_LIMITED)."
           }
         },
         "x-sdkwork-domain": "promotion",

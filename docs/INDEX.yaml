@@ -4,5 +4,7 @@ repository: promotion
 canon:
   prd: docs/product/prd/PRD.md
   techArchitecture: docs/architecture/tech/TECH_ARCHITECTURE.md
-entries: []
+entries:
+  - path: docs/changelogs/CHANGELOG.md
+    topic: changelog
 domains: []

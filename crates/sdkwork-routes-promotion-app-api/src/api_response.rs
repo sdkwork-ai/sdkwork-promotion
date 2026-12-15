@@ -72,6 +72,19 @@ pub fn map_service_error(
     context: Option<&WebRequestContext>,
     error: CommerceServiceError,
 ) -> Response {
+    if let Some(failure) = error.promotion_code_redemption_failure() {
+        let status = StatusCode::from_u16(failure.http_status())
+            .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        return problem_with_presentation(
+            context,
+            &resolve_trace_id(context),
+            status,
+            failure.code(),
+            failure.title(),
+            failure.detail(),
+            failure.i18n_key(),
+        );
+    }
     let (status, result_code, detail) = match error.code() {
         "validation" => (
             StatusCode::BAD_REQUEST,
@@ -105,6 +118,55 @@ pub fn map_service_error(
         ),
     };
     problem_for_context(context, status, result_code, detail)
+}
+
+/// Builds a `ProblemDetail` for one registered coupon-redemption domain code.
+///
+/// The numeric code, HTTP status, title, user-safe detail, and localization key
+/// all come from the shared catalog, so the app API never reconstructs the
+/// presentation from human-readable messages.
+fn problem_with_presentation(
+    context: Option<&WebRequestContext>,
+    trace_id: &str,
+    status: StatusCode,
+    code: i32,
+    title: &str,
+    detail: &str,
+    i18n_key: &str,
+) -> Response {
+    let problem = domain_problem_detail(
+        context,
+        trace_id,
+        status,
+        code,
+        title,
+        detail,
+        i18n_key,
+    );
+    attach_trace_header((status, Json(problem)).into_response(), trace_id)
+}
+
+fn domain_problem_detail(
+    context: Option<&WebRequestContext>,
+    trace_id: &str,
+    status: StatusCode,
+    code: i32,
+    title: &str,
+    detail: &str,
+    i18n_key: &str,
+) -> SdkWorkProblemDetail {
+    SdkWorkProblemDetail {
+        problem_type: format!("https://docs.sdkwork.com/problems/{code}"),
+        title: title.to_owned(),
+        status: status.as_u16(),
+        detail: Some(detail.to_owned()),
+        instance: None,
+        code,
+        trace_id: trace_id.to_owned(),
+        operation_id: None,
+        i18n_key: Some(i18n_key.to_owned()),
+    }
+    .with_routing(problem_routing(context))
 }
 
 pub fn unauthorized(context: Option<&WebRequestContext>, detail: impl Into<String>) -> Response {
@@ -142,4 +204,32 @@ fn attach_trace_header(response: Response, trace_id: &str) -> Response {
             .insert(HeaderName::from_static("x-sdkwork-trace-id"), value);
     }
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sdkwork_contract_service::PromotionCodeRedemptionFailure;
+
+    #[test]
+    fn coupon_failure_problem_preserves_code_status_detail_and_i18n() {
+        let failure = PromotionCodeRedemptionFailure::CodeOrganizationMismatch;
+        let status = StatusCode::from_u16(failure.http_status()).expect("supported status");
+        let problem = domain_problem_detail(
+            None,
+            "trace-coupon",
+            status,
+            failure.code(),
+            failure.title(),
+            failure.detail(),
+            failure.i18n_key(),
+        );
+        assert_eq!(problem.code, 61102);
+        assert_eq!(problem.status, 409);
+        assert_eq!(problem.title, failure.title());
+        assert_eq!(problem.detail.as_deref(), Some(failure.detail()));
+        assert_eq!(problem.i18n_key.as_deref(), Some("errors.result.61102"));
+        assert_eq!(problem.trace_id, "trace-coupon");
+        assert_eq!(problem.problem_type, "https://docs.sdkwork.com/problems/61102");
+    }
 }

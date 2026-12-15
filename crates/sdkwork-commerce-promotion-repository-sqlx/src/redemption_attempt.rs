@@ -21,7 +21,9 @@
 //! [`submitted_code_masked`]).
 
 use sdkwork_commerce_promotion_service::PromotionCodeRedemptionCommand;
-use sdkwork_contract_service::{CommerceServiceError, CommerceServiceErrorKind};
+use sdkwork_contract_service::{
+    CommerceServiceError, CommerceServiceErrorKind, PromotionCodeRedemptionFailure,
+};
 use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::postgres_promotion::organization_binding;
@@ -36,111 +38,48 @@ pub(crate) const CHANNEL_CODE: &str = "code";
 /// `channel` value for a code that only reached the read-only preview path.
 pub(crate) const CHANNEL_PREVIEW: &str = "preview";
 
-pub(crate) const FAILURE_CODE_UNAVAILABLE: &str = "code_unavailable";
-pub(crate) const FAILURE_CODE_ISSUE_LIMIT: &str = "issue_limit_reached";
-/// The submitted single-use code was already consumed by another subject.
-pub(crate) const FAILURE_CODE_ALREADY_REDEEMED: &str = "code_already_redeemed";
-/// The submitted single-use code was already consumed by this same subject.
-pub(crate) const FAILURE_CODE_ALREADY_REDEEMED_BY_SUBJECT: &str =
-    "code_already_redeemed_by_subject";
-pub(crate) const FAILURE_CODE_PER_USER_LIMIT: &str = "per_user_limit_reached";
-pub(crate) const FAILURE_CODE_IDEMPOTENCY_CONFLICT: &str = "idempotency_conflict";
-pub(crate) const FAILURE_CODE_REDEMPTION_IN_PROGRESS: &str = "redemption_in_progress";
-pub(crate) const FAILURE_CODE_BENEFIT_INVALID: &str = "benefit_invalid";
 pub(crate) const FAILURE_CODE_INTERNAL_ERROR: &str = "internal_error";
-pub(crate) const FAILURE_CODE_RATE_LIMITED: &str = "rate_limited";
-pub(crate) const FAILURE_CODE_COUPON_NOT_REDEEMABLE: &str = "coupon_not_redeemable";
-pub(crate) const FAILURE_CODE_COUPON_EXPIRED: &str = "coupon_expired";
-pub(crate) const FAILURE_CODE_AUDIENCE_NOT_ELIGIBLE: &str = "audience_not_eligible";
-
-/// `promotion_code_redemption_attempt.failure_code` is a closed taxonomy. It is
-/// classified in exactly one place — [`classify_redemption_failure`] — so that
-/// renaming a rejection message elsewhere in this crate requires editing exactly
-/// one table, and the exhaustive test below fails until that table agrees with
-/// the source again.
-const REDEMPTION_REJECTION_MESSAGES: &[(&str, &str)] = &[
-    // `load_promotion_for_redeem`: no active, in-window code matched.
-    (
-        "promotion code is invalid or unavailable",
-        FAILURE_CODE_UNAVAILABLE,
-    ),
-    // `ensure_promotion_can_be_redeemed`: stock quantity or per-code claim cap.
-    (
-        "promotion code has reached its issue limit",
-        FAILURE_CODE_ISSUE_LIMIT,
-    ),
-    // `ensure_promotion_can_be_redeemed`: this single-use code is spent. The
-    // campaign stock may still have capacity, so it is not an issue limit.
-    (
-        "promotion code has already been redeemed",
-        FAILURE_CODE_ALREADY_REDEEMED,
-    ),
-    (
-        "promotion code was already redeemed by this account",
-        FAILURE_CODE_ALREADY_REDEEMED_BY_SUBJECT,
-    ),
-    // `ensure_promotion_can_be_redeemed`: the subject already received its cap.
-    (
-        "promotion code subject receive limit has been reached",
-        FAILURE_CODE_PER_USER_LIMIT,
-    ),
-    // Replaying one idempotency key with a different request/body.
-    (
-        "idempotency key was used with a different promotion code redemption request",
-        FAILURE_CODE_IDEMPOTENCY_CONFLICT,
-    ),
-    // Order-side replay of an already-redeemed coupon with a different code.
-    (
-        "coupon redemption request was replayed with a different code",
-        FAILURE_CODE_IDEMPOTENCY_CONFLICT,
-    ),
-    // Another request currently holds the idempotency lock.
-    (
-        "another promotion code redemption request is in progress for this idempotency key",
-        FAILURE_CODE_REDEMPTION_IN_PROGRESS,
-    ),
-    // The subject exceeded the failed-attempt rate limit.
-    (
-        "too many coupon redemption attempts; try again later",
-        FAILURE_CODE_RATE_LIMITED,
-    ),
-    // The submitted code belongs to a claimed coupon that is no longer usable.
-    (
-        "claimed user coupon is no longer redeemable",
-        FAILURE_CODE_COUPON_NOT_REDEEMABLE,
-    ),
-    (
-        "claimed user coupon has expired",
-        FAILURE_CODE_COUPON_EXPIRED,
-    ),
-    // `audience_scope` rejected the subject.
-    (
-        "promotion coupon audience is not eligible",
-        FAILURE_CODE_AUDIENCE_NOT_ELIGIBLE,
-    ),
-];
 
 /// Classifies a redemption rejection into the `failure_code` taxonomy.
 ///
-/// Two families are intentionally message-based: the redemption guards are the
-/// only producers of those exact messages, and those messages are already the
-/// contract the HTTP layer shows. Everything else is classified by error kind:
-/// any `validation` rejection raised inside the redemption transaction comes
+/// The guard messages map to the shared public catalog in
+/// [`PromotionCodeRedemptionFailure`]. Errors stamped at the repository boundary
+/// are preferred, so API callers never need to match human-readable text.
+/// Any `validation` rejection raised inside the redemption transaction comes
 /// from the coupon benefit (`rule_json` parse or benefit application), while
 /// storage/transport/state failures are internal errors that the operator
 /// cannot fix from the code.
-pub(crate) fn classify_redemption_failure(error: &CommerceServiceError) -> &'static str {
-    let message = error.message();
-    if let Some((_, code)) = REDEMPTION_REJECTION_MESSAGES
-        .iter()
-        .find(|(text, _)| *text == message)
+pub(crate) fn redemption_failure(
+    error: &CommerceServiceError,
+) -> Option<PromotionCodeRedemptionFailure> {
+    if let Some(failure) = error.promotion_code_redemption_failure() {
+        return Some(failure);
+    }
+    if let Some(failure) =
+        PromotionCodeRedemptionFailure::from_rejection_message(error.message())
     {
-        return code;
+        return Some(failure);
     }
     if matches!(error.kind(), CommerceServiceErrorKind::Validation) {
-        return FAILURE_CODE_BENEFIT_INVALID;
+        return Some(PromotionCodeRedemptionFailure::BenefitInvalid);
     }
-    FAILURE_CODE_INTERNAL_ERROR
+    None
+}
+
+/// Attaches the public `611xx` failure code to a repository error.
+pub(crate) fn stamp_redemption_failure(
+    error: CommerceServiceError,
+) -> CommerceServiceError {
+    match redemption_failure(&error) {
+        Some(failure) => error.with_promotion_code_redemption_failure(failure),
+        None => error,
+    }
+}
+
+pub(crate) fn classify_redemption_failure(error: &CommerceServiceError) -> &'static str {
+    redemption_failure(error)
+        .map(PromotionCodeRedemptionFailure::ledger_code)
+        .unwrap_or(FAILURE_CODE_INTERNAL_ERROR)
 }
 
 /// SHA-256 hex of the normalized submitted code.
@@ -379,60 +318,73 @@ mod tests {
     fn every_redemption_rejection_maps_to_its_documented_failure_code() {
         let source = include_str!("postgres_promotion.rs");
 
-        let expected: &[(&str, &str)] = &[
+        let expected: &[(&str, PromotionCodeRedemptionFailure)] = &[
             (
                 "promotion code is invalid or unavailable",
-                FAILURE_CODE_UNAVAILABLE,
+                PromotionCodeRedemptionFailure::CodeUnavailable,
+            ),
+            (
+                "promotion code belongs to a different organization",
+                PromotionCodeRedemptionFailure::CodeOrganizationMismatch,
+            ),
+            (
+                "promotion code is not active yet",
+                PromotionCodeRedemptionFailure::CodeNotStarted,
+            ),
+            (
+                "promotion code has expired",
+                PromotionCodeRedemptionFailure::CodeExpired,
+            ),
+            (
+                "promotion code is disabled",
+                PromotionCodeRedemptionFailure::CodeDisabled,
             ),
             (
                 "promotion code has reached its issue limit",
-                FAILURE_CODE_ISSUE_LIMIT,
+                PromotionCodeRedemptionFailure::IssueLimitReached,
             ),
             (
                 "promotion code has already been redeemed",
-                FAILURE_CODE_ALREADY_REDEEMED,
+                PromotionCodeRedemptionFailure::CodeAlreadyRedeemed,
             ),
             (
                 "promotion code was already redeemed by this account",
-                FAILURE_CODE_ALREADY_REDEEMED_BY_SUBJECT,
+                PromotionCodeRedemptionFailure::CodeAlreadyRedeemedBySubject,
             ),
             (
                 "promotion code subject receive limit has been reached",
-                FAILURE_CODE_PER_USER_LIMIT,
+                PromotionCodeRedemptionFailure::SubjectLimitReached,
             ),
             (
                 "idempotency key was used with a different promotion code redemption request",
-                FAILURE_CODE_IDEMPOTENCY_CONFLICT,
+                PromotionCodeRedemptionFailure::IdempotencyConflict,
             ),
             (
                 "coupon redemption request was replayed with a different code",
-                FAILURE_CODE_IDEMPOTENCY_CONFLICT,
+                PromotionCodeRedemptionFailure::IdempotencyConflict,
             ),
             (
                 "another promotion code redemption request is in progress for this idempotency key",
-                FAILURE_CODE_REDEMPTION_IN_PROGRESS,
+                PromotionCodeRedemptionFailure::RedemptionInProgress,
             ),
             (
                 "too many coupon redemption attempts; try again later",
-                FAILURE_CODE_RATE_LIMITED,
+                PromotionCodeRedemptionFailure::RateLimited,
             ),
             (
                 "claimed user coupon is no longer redeemable",
-                FAILURE_CODE_COUPON_NOT_REDEEMABLE,
+                PromotionCodeRedemptionFailure::ClaimedCouponNotRedeemable,
             ),
             (
                 "claimed user coupon has expired",
-                FAILURE_CODE_COUPON_EXPIRED,
+                PromotionCodeRedemptionFailure::ClaimedCouponExpired,
             ),
             (
                 "promotion coupon audience is not eligible",
-                FAILURE_CODE_AUDIENCE_NOT_ELIGIBLE,
+                PromotionCodeRedemptionFailure::AudienceNotEligible,
             ),
         ];
-        // The table above is the whole taxonomy: no entry may be dropped or
-        // invented without updating the contract and this assertion.
-        assert_eq!(REDEMPTION_REJECTION_MESSAGES, expected);
-        for (message, code) in expected {
+        for (message, failure) in expected {
             // The messages must still exist in the redemption source. A rename
             // there without a rename here would silently degrade every failure
             // to `internal_error`.
@@ -441,7 +393,12 @@ mod tests {
                 "rejection message is no longer raised by the redemption path: {message}"
             );
             let error = CommerceServiceError::conflict(*message);
-            assert_eq!(&classify_redemption_failure(&error), code, "{message}");
+            assert_eq!(redemption_failure(&error), Some(*failure), "{message}");
+            assert_eq!(
+                classify_redemption_failure(&error),
+                failure.ledger_code(),
+                "{message}"
+            );
         }
 
         // A benefit that cannot be parsed/applied is a `validation` rejection
@@ -450,8 +407,12 @@ mod tests {
             "promotion coupon benefit grantAmount must be a positive integer",
         );
         assert_eq!(
+            redemption_failure(&benefit_error),
+            Some(PromotionCodeRedemptionFailure::BenefitInvalid)
+        );
+        assert_eq!(
             classify_redemption_failure(&benefit_error),
-            FAILURE_CODE_BENEFIT_INVALID
+            PromotionCodeRedemptionFailure::BenefitInvalid.ledger_code()
         );
 
         // Everything else — storage faults, locks, unknown states — is internal.

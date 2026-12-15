@@ -15,6 +15,7 @@ use sdkwork_commerce_promotion_service::{
 };
 use sdkwork_contract_service::{
     CommerceAccountAssetType, CommerceLedgerDirection, CommerceServiceError,
+    PromotionCodeRedemptionFailure,
 };
 use sdkwork_utils_rust::token_bank::MICRO_POINTS_PER_POINT;
 use sqlx::{PgPool, Postgres, Row, Transaction};
@@ -23,8 +24,8 @@ use crate::code_identity::{code_identity, CodeIdentity};
 use crate::coupon_benefit::{parse_admin_coupon_benefit, parse_order_coupon_benefit};
 use crate::discount_amount::compute_discount_amount;
 use crate::redemption_attempt::{
-    insert_redemption_attempt_in_tx, record_redemption_failure_attempt, submitted_code_hash,
-    submitted_code_masked, submitted_code_suffix, RedemptionAttemptRecord,
+    insert_redemption_attempt_in_tx, record_redemption_failure_attempt, stamp_redemption_failure,
+    submitted_code_hash, submitted_code_masked, submitted_code_suffix, RedemptionAttemptRecord,
     ResolvedRedemptionTarget, CHANNEL_CODE, CHANNEL_PREVIEW, OUTCOME_SUCCEEDED,
 };
 use crate::timestamps::{self, window_not_ended, window_started};
@@ -179,28 +180,26 @@ impl PostgresCommercePromotionStore {
         command: PromotionCodeRedemptionCommand,
     ) -> Result<PromotionCodeRedemptionPreview, CommerceServiceError> {
         let mut resolved: Option<ResolvedRedemptionTarget> = None;
-        match self
+        let result = self
             .preview_promotion_code_in_tx(&command, &mut resolved)
             .await
-        {
-            Ok(preview) => Ok(preview),
-            Err(error) => {
-                // The preview transaction is gone by now (it is rolled back on
-                // success and dropped on error), so this row is not part of it.
-                record_redemption_failure_attempt(
-                    &self.pool,
-                    &command,
-                    resolved.as_ref(),
-                    None,
-                    CHANNEL_PREVIEW,
-                    USER_SUBJECT_TYPE,
-                    &current_timestamp_string(),
-                    &error,
-                )
-                .await;
-                Err(error)
-            }
+            .map_err(stamp_redemption_failure);
+        if let Err(error) = &result {
+            // The preview transaction is gone by now (it is rolled back on
+            // success and dropped on error), so this row is not part of it.
+            record_redemption_failure_attempt(
+                &self.pool,
+                &command,
+                resolved.as_ref(),
+                None,
+                CHANNEL_PREVIEW,
+                USER_SUBJECT_TYPE,
+                &current_timestamp_string(),
+                error,
+            )
+            .await;
         }
+        result
     }
 
     async fn preview_promotion_code_in_tx(
@@ -257,7 +256,8 @@ impl PostgresCommercePromotionStore {
         let mut resolved: Option<ResolvedRedemptionTarget> = None;
         let result = self
             .preview_promotion_code_for_order_in_tx(&command, &mut resolved)
-            .await;
+            .await
+            .map_err(stamp_redemption_failure);
         if let Err(error) = &result {
             record_redemption_failure_attempt(
                 &self.pool,
@@ -312,7 +312,8 @@ impl PostgresCommercePromotionStore {
         let mut resolved: Option<ResolvedRedemptionTarget> = None;
         let result = self
             .redeem_promotion_code_for_order_in_tx(command.clone(), &mut resolved)
-            .await;
+            .await
+            .map_err(stamp_redemption_failure);
         if let Err(error) = &result {
             // The inner method owned and rolled back its transaction. Record the
             // rejection on a separate connection so support sees order-path
@@ -3751,11 +3752,14 @@ async fn load_promotion_for_redeem(
         // backfill, or the hash algorithm may have been revised. Run the
         // pre-phase-2 normalized-text match once; a hit is repaired inside this
         // transaction (and logged at `info`), so the next lookup is indexed.
-        None => load_promotion_for_redeem_by_normalized_code(tx, command, &identity)
-            .await?
-            .ok_or_else(|| {
-                CommerceServiceError::conflict("promotion code is invalid or unavailable")
-            })?,
+        None => match load_promotion_for_redeem_by_normalized_code(tx, command, &identity).await? {
+            Some(row) => row,
+            None => {
+                return Err(
+                    diagnose_unavailable_promotion_code(tx, command, &identity).await?
+                )
+            }
+        },
     };
 
     Ok(RedeemPromotion {
@@ -3778,6 +3782,178 @@ async fn load_promotion_for_redeem(
         code_claimed_quantity: integer_cell(&row, "code_claimed_quantity"),
         expires_at: optional_string_cell(&row, "expires_at"),
     })
+}
+
+#[derive(Debug)]
+struct PromotionCodeAvailability {
+    organization_id: String,
+    code_status: String,
+    stock_present: bool,
+    stock_status: String,
+    offer_present: bool,
+    offer_status: String,
+    offer_deleted: bool,
+    version_lifecycle_status: String,
+    code_started: bool,
+    code_not_ended: bool,
+    stock_started: bool,
+    stock_not_ended: bool,
+    offer_started: bool,
+    offer_not_ended: bool,
+}
+
+fn organization_scope_matches(current: Option<&str>, target: &str) -> bool {
+    let target = target.trim();
+    target == "0" || current.map(str::trim) == Some(target)
+}
+
+fn is_expired_status(status: &str) -> bool {
+    matches!(status.trim(), "expired" | "ended")
+}
+
+fn unavailable_promotion_code_error(
+    current_organization_id: Option<&str>,
+    availability: Option<&PromotionCodeAvailability>,
+) -> CommerceServiceError {
+    let Some(row) = availability else {
+        return CommerceServiceError::conflict("promotion code is invalid or unavailable")
+            .with_promotion_code_redemption_failure(
+                PromotionCodeRedemptionFailure::CodeUnavailable,
+            );
+    };
+    if !organization_scope_matches(current_organization_id, &row.organization_id) {
+        // A caller that already has the code may be told that it belongs to
+        // another organization so they can switch scope. Codes in another
+        // tenant are still indistinguishable from an unknown code.
+        return CommerceServiceError::conflict(
+            "promotion code belongs to a different organization",
+        )
+        .with_promotion_code_redemption_failure(
+            PromotionCodeRedemptionFailure::CodeOrganizationMismatch,
+        );
+    }
+    let code_status = row.code_status.trim();
+    let stock_status = row.stock_status.trim();
+    let offer_status = row.offer_status.trim();
+    let disabled = !row.stock_present
+        || !row.offer_present
+        || row.offer_deleted
+        || row.version_lifecycle_status.trim() != "published"
+        || !matches!(code_status, "active" | "expired")
+        || !matches!(stock_status, "active" | "expired" | "ended")
+        || !matches!(offer_status, "active" | "expired" | "ended");
+    if disabled {
+        return CommerceServiceError::conflict("promotion code is disabled")
+            .with_promotion_code_redemption_failure(
+                PromotionCodeRedemptionFailure::CodeDisabled,
+            );
+    }
+    if !row.code_started || !row.stock_started || !row.offer_started {
+        return CommerceServiceError::conflict("promotion code is not active yet")
+            .with_promotion_code_redemption_failure(
+                PromotionCodeRedemptionFailure::CodeNotStarted,
+            );
+    }
+    if is_expired_status(code_status)
+        || is_expired_status(stock_status)
+        || is_expired_status(offer_status)
+        || !row.code_not_ended
+        || !row.stock_not_ended
+        || !row.offer_not_ended
+    {
+        return CommerceServiceError::conflict("promotion code has expired")
+            .with_promotion_code_redemption_failure(
+                PromotionCodeRedemptionFailure::CodeExpired,
+            );
+    }
+    CommerceServiceError::conflict("promotion code is invalid or unavailable")
+        .with_promotion_code_redemption_failure(PromotionCodeRedemptionFailure::CodeUnavailable)
+}
+
+/// The primary lookup intentionally fails closed when organization, status, or
+/// validity windows do not match. On a miss, inspect the same-tenant row once
+/// more so the caller can tell a disabled, not-yet-started, expired, or
+/// organization-scoped code apart from an unknown code. Cross-tenant codes are
+/// never inspected and stay indistinguishable from an unknown code.
+async fn diagnose_unavailable_promotion_code(
+    tx: &mut Transaction<'_, Postgres>,
+    command: &PromotionCodeRedemptionCommand,
+    identity: &CodeIdentity,
+) -> Result<CommerceServiceError, CommerceServiceError> {
+    let sql = format!(
+        r#"
+        SELECT pc.organization_id,
+               pc.status AS code_status,
+               (s.id IS NOT NULL) AS stock_present,
+               COALESCE(s.status, '') AS stock_status,
+               (o.id IS NOT NULL) AS offer_present,
+               COALESCE(o.status, '') AS offer_status,
+               (o.deleted_at IS NOT NULL) AS offer_deleted,
+               COALESCE(v.lifecycle_status, '') AS version_lifecycle_status,
+               {code_started} AS code_started,
+               {code_not_ended} AS code_not_ended,
+               {stock_started} AS stock_started,
+               {stock_not_ended} AS stock_not_ended,
+               {offer_started} AS offer_started,
+               {offer_not_ended} AS offer_not_ended
+        FROM promotion_code pc
+        LEFT JOIN promotion_coupon_stock s
+          ON s.tenant_id = pc.tenant_id
+         AND s.id = pc.stock_id
+        LEFT JOIN promotion_offer o
+          ON o.tenant_id = pc.tenant_id
+         AND o.id = pc.offer_id
+        LEFT JOIN promotion_offer_version v
+          ON v.tenant_id = pc.tenant_id
+         AND v.id = s.offer_version_id
+        WHERE pc.tenant_id = CAST($1 AS TEXT)
+          AND (
+              pc.code_hash = CAST($2 AS TEXT)
+              OR UPPER(BTRIM(pc.promotion_code)) = UPPER(BTRIM(CAST($3 AS TEXT)))
+          )
+        ORDER BY CASE
+                     WHEN pc.organization_id = COALESCE(CAST($4 AS TEXT), '0') THEN 0
+                     WHEN pc.organization_id = '0' THEN 1
+                     ELSE 2
+                 END,
+                 pc.id ASC
+        LIMIT 1
+        "#,
+        code_started = window_started("pc.starts_at"),
+        code_not_ended = window_not_ended("pc.expires_at"),
+        stock_started = window_started("s.claim_starts_at"),
+        stock_not_ended = window_not_ended("s.claim_ends_at"),
+        offer_started = window_started("o.starts_at"),
+        offer_not_ended = window_not_ended("o.ends_at"),
+    );
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+        .bind(&command.tenant_id)
+        .bind(&identity.hash)
+        .bind(&command.code)
+        .bind(command.organization_id.as_deref())
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(|error| store_error("failed to diagnose promotion code availability", error))?;
+    let availability = row.map(|row| PromotionCodeAvailability {
+        organization_id: string_cell(&row, "organization_id"),
+        code_status: string_cell(&row, "code_status"),
+        stock_present: boolean_cell(&row, "stock_present"),
+        stock_status: string_cell(&row, "stock_status"),
+        offer_present: boolean_cell(&row, "offer_present"),
+        offer_status: string_cell(&row, "offer_status"),
+        offer_deleted: boolean_cell(&row, "offer_deleted"),
+        version_lifecycle_status: string_cell(&row, "version_lifecycle_status"),
+        code_started: boolean_cell(&row, "code_started"),
+        code_not_ended: boolean_cell(&row, "code_not_ended"),
+        stock_started: boolean_cell(&row, "stock_started"),
+        stock_not_ended: boolean_cell(&row, "stock_not_ended"),
+        offer_started: boolean_cell(&row, "offer_started"),
+        offer_not_ended: boolean_cell(&row, "offer_not_ended"),
+    });
+    Ok(unavailable_promotion_code_error(
+        command.organization_id.as_deref(),
+        availability.as_ref(),
+    ))
 }
 
 /// Hash-miss fallback for [`load_promotion_for_redeem`].
@@ -5586,6 +5762,105 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 mod tests {
     use super::*;
 
+    fn available_code_fixture() -> PromotionCodeAvailability {
+        PromotionCodeAvailability {
+            organization_id: "org-current".to_owned(),
+            code_status: "active".to_owned(),
+            stock_present: true,
+            stock_status: "active".to_owned(),
+            offer_present: true,
+            offer_status: "active".to_owned(),
+            offer_deleted: false,
+            version_lifecycle_status: "published".to_owned(),
+            code_started: true,
+            code_not_ended: true,
+            stock_started: true,
+            stock_not_ended: true,
+            offer_started: true,
+            offer_not_ended: true,
+        }
+    }
+
+    fn diagnostic_error(
+        current_organization_id: Option<&str>,
+        availability: Option<&PromotionCodeAvailability>,
+    ) -> CommerceServiceError {
+        stamp_redemption_failure(unavailable_promotion_code_error(
+            current_organization_id,
+            availability,
+        ))
+    }
+
+    #[test]
+    fn missing_or_foreign_scope_codes_get_a_precise_coupon_failure() {
+        let unknown = diagnostic_error(Some("org-current"), None);
+        assert_eq!(
+            unknown.promotion_code_redemption_failure(),
+            Some(PromotionCodeRedemptionFailure::CodeUnavailable)
+        );
+
+        let mut foreign = available_code_fixture();
+        foreign.organization_id = "org-other".to_owned();
+        let mismatch = diagnostic_error(Some("org-current"), Some(&foreign));
+        assert_eq!(
+            mismatch.message(),
+            "promotion code belongs to a different organization"
+        );
+        assert_eq!(
+            mismatch.promotion_code_redemption_failure(),
+            Some(PromotionCodeRedemptionFailure::CodeOrganizationMismatch)
+        );
+
+        // Tenant-shared codes remain visible in both tenant and organization
+        // sessions; the diagnosis must not report a false mismatch.
+        let mut shared = available_code_fixture();
+        shared.organization_id = "0".to_owned();
+        assert_eq!(
+            diagnostic_error(None, Some(&shared)).promotion_code_redemption_failure(),
+            Some(PromotionCodeRedemptionFailure::CodeUnavailable)
+        );
+        assert_eq!(
+            diagnostic_error(Some("org-current"), Some(&shared))
+                .promotion_code_redemption_failure(),
+            Some(PromotionCodeRedemptionFailure::CodeUnavailable)
+        );
+    }
+
+    #[test]
+    fn lookup_miss_diagnosis_distinguishes_lifecycle_and_validity_windows() {
+        let mut disabled = available_code_fixture();
+        disabled.code_status = "voided".to_owned();
+        assert_eq!(
+            diagnostic_error(Some("org-current"), Some(&disabled))
+                .promotion_code_redemption_failure(),
+            Some(PromotionCodeRedemptionFailure::CodeDisabled)
+        );
+
+        let mut not_started = available_code_fixture();
+        not_started.code_started = false;
+        assert_eq!(
+            diagnostic_error(Some("org-current"), Some(&not_started))
+                .promotion_code_redemption_failure(),
+            Some(PromotionCodeRedemptionFailure::CodeNotStarted)
+        );
+
+        let mut expired_window = available_code_fixture();
+        expired_window.offer_not_ended = false;
+        assert_eq!(
+            diagnostic_error(Some("org-current"), Some(&expired_window))
+                .promotion_code_redemption_failure(),
+            Some(PromotionCodeRedemptionFailure::CodeExpired)
+        );
+
+        let mut expired_status = available_code_fixture();
+        expired_status.code_status = "expired".to_owned();
+        assert_eq!(
+            diagnostic_error(Some("org-current"), Some(&expired_status))
+                .promotion_code_redemption_failure(),
+            Some(PromotionCodeRedemptionFailure::CodeExpired)
+        );
+    }
+
     #[test]
     fn member_card_dispatch_uses_atomic_guards_and_idempotency_constraints() {
         let source = include_str!("postgres_promotion.rs");
@@ -6817,7 +7092,7 @@ mod tests {
         let primary = section_until(
             source,
             "async fn load_promotion_for_redeem(",
-            "/// Hash-miss fallback",
+            "struct PromotionCodeAvailability {",
         );
 
         // 1. The primary probe uses the indexed hash predicate. The predicate is
