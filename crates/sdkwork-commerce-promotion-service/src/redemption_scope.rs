@@ -15,6 +15,23 @@ pub const REDEMPTION_SCOPE_MAX_ORGANIZATIONS: usize = 200;
 pub const REDEMPTION_SCOPE_MAX_CITIES: usize = 500;
 pub const REDEMPTION_SCOPE_MAX_TOKEN_CHARS: usize = 64;
 
+/// Default redemption scope for a newly created coupon when the creator did not
+/// choose one.
+///
+/// Tenant-level operators (`organization_id = 0`, including the system super
+/// administrator) create globally usable coupons by default. An organization
+/// user creates a coupon intended for their own organization unless they
+/// explicitly widen (or further narrow) it.
+pub const fn default_redemption_scope_for_creator(
+    creator_organization_id: i64,
+) -> &'static str {
+    if creator_organization_id == 0 {
+        REDEMPTION_SCOPE_GLOBAL
+    } else {
+        REDEMPTION_SCOPE_CURRENT_ORGANIZATION
+    }
+}
+
 /// The canonical persisted and API-facing redemption scope.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RedemptionScopeConfig {
@@ -246,5 +263,21 @@ mod tests {
         assert!(RedemptionScopeConfig::new("SPECIFIED_ORGANIZATIONS", &[], &[]).is_err());
         assert!(RedemptionScopeConfig::new("GLOBAL", &["org-a".to_owned()], &[]).is_err());
         assert!(RedemptionScopeConfig::new("OTHER", &[], &[]).is_err());
+    }
+
+    #[test]
+    fn omitted_scope_defaults_by_creator_organization() {
+        assert_eq!(
+            default_redemption_scope_for_creator(0),
+            REDEMPTION_SCOPE_GLOBAL
+        );
+        assert_eq!(
+            default_redemption_scope_for_creator(390920000000000001),
+            REDEMPTION_SCOPE_CURRENT_ORGANIZATION
+        );
+        assert_eq!(
+            default_redemption_scope_for_creator(1),
+            REDEMPTION_SCOPE_CURRENT_ORGANIZATION
+        );
     }
 }

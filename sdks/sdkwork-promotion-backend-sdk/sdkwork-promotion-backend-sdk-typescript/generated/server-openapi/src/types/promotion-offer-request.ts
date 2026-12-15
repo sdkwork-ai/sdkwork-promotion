@@ -24,7 +24,7 @@ export interface PromotionOfferRequest {
   currencyCode: string;
   couponBenefit?: PromotionCouponBenefitRequest;
   version?: string;
-  /** Who may redeem the coupon. GLOBAL is the default, including organization-created coupons redeemed by the tenant-level organization 0. CURRENT_ORGANIZATION restricts redemption to the issuing organization. SPECIFIED_ORGANIZATIONS uses redemptionOrganizationIds. */
+  /** Who may redeem the coupon. If omitted on create, the service applies the creator-specific default: tenant-level/system super administrator (organization 0) -> GLOBAL, organization user (organization != 0) -> CURRENT_ORGANIZATION. Explicit GLOBAL, CURRENT_ORGANIZATION (issuing organization only), or SPECIFIED_ORGANIZATIONS (uses redemptionOrganizationIds) always wins. */
   redemptionScope?: 'GLOBAL' | 'SPECIFIED_ORGANIZATIONS' | 'CURRENT_ORGANIZATION';
   /** Allowed organization ids when redemptionScope is SPECIFIED_ORGANIZATIONS; may include 0 for tenant-level redemption. */
   redemptionOrganizationIds?: string[];

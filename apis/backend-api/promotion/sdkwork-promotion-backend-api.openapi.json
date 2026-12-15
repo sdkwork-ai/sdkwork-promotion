@@ -2225,7 +2225,7 @@
               "CURRENT_ORGANIZATION"
             ],
             "default": "GLOBAL",
-            "description": "Who may redeem the coupon. GLOBAL is the default, including organization-created coupons redeemed by the tenant-level organization 0. CURRENT_ORGANIZATION restricts redemption to the issuing organization. SPECIFIED_ORGANIZATIONS uses redemptionOrganizationIds."
+            "description": "Resolved redemption scope persisted on the offer. Existing pre-migration offers were migrated to GLOBAL; new offers default by creator as GLOBAL for tenant-level/system super administrators and CURRENT_ORGANIZATION for organization users."
           },
           "redemptionOrganizationIds": {
             "type": "array",
@@ -3480,8 +3480,7 @@
               "SPECIFIED_ORGANIZATIONS",
               "CURRENT_ORGANIZATION"
             ],
-            "default": "GLOBAL",
-            "description": "Who may redeem the coupon. GLOBAL is the default, including organization-created coupons redeemed by the tenant-level organization 0. CURRENT_ORGANIZATION restricts redemption to the issuing organization. SPECIFIED_ORGANIZATIONS uses redemptionOrganizationIds."
+            "description": "Who may redeem the coupon. If omitted on create, the service applies the creator-specific default: tenant-level/system super administrator (organization 0) -> GLOBAL, organization user (organization != 0) -> CURRENT_ORGANIZATION. Explicit GLOBAL, CURRENT_ORGANIZATION (issuing organization only), or SPECIFIED_ORGANIZATIONS (uses redemptionOrganizationIds) always wins."
           },
           "redemptionOrganizationIds": {
             "type": "array",

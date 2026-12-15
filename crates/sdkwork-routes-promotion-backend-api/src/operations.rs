@@ -1896,7 +1896,10 @@ fn offer_input(b: OfferRequest) -> Result<PromotionOfferInput, CommerceServiceEr
         display_name: b.display_name,
         description: b.description,
         audience_scope: b.audience_scope,
-        redemption_scope: b.redemption_scope.unwrap_or_else(|| "GLOBAL".to_owned()),
+        // Omitted is resolved by the service from the authenticated operator's
+        // organization: tenant-level/super admin -> GLOBAL, organization user
+        // -> CURRENT_ORGANIZATION.
+        redemption_scope: b.redemption_scope.unwrap_or_default(),
         redemption_organization_ids: b.redemption_organization_ids.unwrap_or_default(),
         redemption_city_codes: b.redemption_city_codes.unwrap_or_default(),
         combinability: b.combinability,
@@ -2499,6 +2502,53 @@ mod tests {
         assert!(
             !body.contains("organization_id"),
             "the organization must never come from the query string"
+        );
+    }
+
+    #[test]
+    fn omitted_offer_redemption_scope_is_left_for_service_creator_default() {
+        let request: OfferRequest = serde_json::from_value(serde_json::json!({
+            "offerType": "COUPON",
+            "displayName": "default-scope coupon",
+            "audienceScope": "ALL",
+            "combinability": "EXCLUSIVE",
+            "goodsScope": "ALL",
+            "priority": 0,
+            "startsAt": "2026-01-01T00:00:00Z",
+            "status": "active",
+            "discountType": "NONE",
+            "discountValue": "0",
+            "minimumAmount": "0",
+            "currencyCode": "CNY"
+        }))
+        .expect("valid offer request without redemptionScope");
+        let input = offer_input(request).expect("offer input");
+        assert_eq!(
+            input.redemption_scope, "",
+            "the HTTP layer must not force a creator-independent default"
+        );
+
+        let explicit: OfferRequest = serde_json::from_value(serde_json::json!({
+            "offerType": "COUPON",
+            "displayName": "explicit-global coupon",
+            "audienceScope": "ALL",
+            "redemptionScope": "GLOBAL",
+            "combinability": "EXCLUSIVE",
+            "goodsScope": "ALL",
+            "priority": 0,
+            "startsAt": "2026-01-01T00:00:00Z",
+            "status": "active",
+            "discountType": "NONE",
+            "discountValue": "0",
+            "minimumAmount": "0",
+            "currencyCode": "CNY"
+        }))
+        .expect("valid offer request with explicit redemptionScope");
+        assert_eq!(
+            offer_input(explicit)
+                .expect("explicit scope offer input")
+                .redemption_scope,
+            "GLOBAL"
         );
     }
 }

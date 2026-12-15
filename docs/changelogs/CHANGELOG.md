@@ -26,10 +26,14 @@ Specs: DOCUMENTATION_SPEC.md, RELEASE_SPEC.md
   audience codes); the CloudRouter admin redemption-attempt view labels the new
   codes instead of falling back to raw strings.
 - Coupon ownership (`promotion_offer.organization_id`) is now decoupled from
-  redemption eligibility. All offers carry `redemptionScope` (default
-  `GLOBAL`), `redemptionOrganizationIds`, and `redemptionCityCodes`; migration
-  `0012_coupon_redemption_scope` adds these columns and makes existing
-  organization-created coupons redeemable by tenant scope `organization_id=0`.
+  redemption eligibility. All offers carry `redemptionScope`,
+  `redemptionOrganizationIds`, and `redemptionCityCodes`; migration
+  `0012_coupon_redemption_scope` adds these columns and migrates existing
+  organization-created coupons to `GLOBAL` so they remain redeemable by tenant
+  scope `organization_id=0`. For newly created offers, omission is resolved
+  from the creator: tenant-level/system super administrators
+  (`organization_id=0`) default to `GLOBAL`; organization users default to
+  `CURRENT_ORGANIZATION`. Explicit scope always wins.
   `CURRENT_ORGANIZATION` restricts use to the issuing organization,
   `SPECIFIED_ORGANIZATIONS` accepts multiple organization ids (including `0`),
   and a non-empty city list requires a matching `cityCode`. Claim, catalog,

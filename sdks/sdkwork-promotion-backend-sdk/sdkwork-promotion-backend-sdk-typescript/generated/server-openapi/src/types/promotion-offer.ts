@@ -27,7 +27,7 @@ export interface PromotionOffer {
   currencyCode?: string | null;
   couponBenefit?: PromotionCouponBenefit | null;
   version: string;
-  /** Who may redeem the coupon. GLOBAL is the default, including organization-created coupons redeemed by the tenant-level organization 0. CURRENT_ORGANIZATION restricts redemption to the issuing organization. SPECIFIED_ORGANIZATIONS uses redemptionOrganizationIds. */
+  /** Resolved redemption scope persisted on the offer. Existing pre-migration offers were migrated to GLOBAL; new offers default by creator as GLOBAL for tenant-level/system super administrators and CURRENT_ORGANIZATION for organization users. */
   redemptionScope: 'GLOBAL' | 'SPECIFIED_ORGANIZATIONS' | 'CURRENT_ORGANIZATION';
   /** Allowed organization ids when redemptionScope is SPECIFIED_ORGANIZATIONS; may include 0 for tenant-level redemption. */
   redemptionOrganizationIds: string[];

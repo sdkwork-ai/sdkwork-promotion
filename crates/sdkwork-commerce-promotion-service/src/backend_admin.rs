@@ -5,7 +5,9 @@ use std::sync::Arc;
 use sdkwork_contract_service::CommerceServiceError;
 
 use crate::domain::PromotionCouponBenefit;
-use crate::redemption_scope::RedemptionScopeConfig;
+use crate::redemption_scope::{
+    default_redemption_scope_for_creator, RedemptionScopeConfig,
+};
 
 pub type PromotionAdminFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, CommerceServiceError>> + Send + 'a>>;
@@ -1281,7 +1283,7 @@ impl PromotionAdminService {
         scope: &PromotionAdminScope,
         input: &PromotionOfferInput,
     ) -> Result<PromotionOfferItem, CommerceServiceError> {
-        let input = normalize_offer_input(input)?;
+        let input = normalize_offer_input(scope, input)?;
         self.repository.create_offer(scope, &input).await
     }
     pub async fn update_offer(
@@ -1291,7 +1293,19 @@ impl PromotionAdminService {
         input: &PromotionOfferInput,
     ) -> Result<Option<PromotionOfferItem>, CommerceServiceError> {
         positive_id("offer_id", &id)?;
-        let input = normalize_offer_input(input)?;
+        // An update that omits the scope must not silently change it: inherit
+        // the stored scope, then validate/normalize the merged input. Only a
+        // create applies the creator-specific default.
+        let mut effective_input = input.clone();
+        if effective_input.redemption_scope.trim().is_empty() {
+            if let Some(existing) = self.repository.retrieve_offer(scope, id.clone()).await? {
+                effective_input.redemption_scope = existing.redemption_scope;
+                effective_input.redemption_organization_ids =
+                    existing.redemption_organization_ids;
+                effective_input.redemption_city_codes = existing.redemption_city_codes;
+            }
+        }
+        let input = normalize_offer_input(scope, &effective_input)?;
         if input.version.is_none() {
             return Err(CommerceServiceError::validation("version is required"));
         }
@@ -1971,10 +1985,17 @@ fn validate_offer(input: &PromotionOfferInput) -> Result<(), CommerceServiceErro
 }
 
 fn normalize_offer_input(
+    scope: &PromotionAdminScope,
     input: &PromotionOfferInput,
 ) -> Result<PromotionOfferInput, CommerceServiceError> {
+    let requested_scope = input.redemption_scope.trim();
+    let effective_scope = if requested_scope.is_empty() {
+        default_redemption_scope_for_creator(scope.organization_id)
+    } else {
+        requested_scope
+    };
     let scope = RedemptionScopeConfig::new(
-        &input.redemption_scope,
+        effective_scope,
         &input.redemption_organization_ids,
         &input.redemption_city_codes,
     )?;
@@ -2195,10 +2216,12 @@ mod tests {
         audit_trace_id, basis_points, budget_reserve_decision, code_disable_decision,
         code_reissue_decision, finalize_code_export, release_decision, report_rates,
         settle_decision, user_coupon_void_decision,
+        normalize_offer_input,
         validate_code_batch_prefix, validate_custom_codes, validate_discount_terms,
         validate_explicit_code, validate_extension_expires_at, validate_offer,
         validate_redemption_outcome, validate_release_reason, validate_stop_loss_reason,
         CodeReissueOutcome, PromotionAdminListQuery, PromotionCodeReissueItem,
+        PromotionAdminScope,
         PromotionCodeRevealItem, PromotionCouponBenefit, PromotionCouponStockInput,
         PromotionOfferInput, PromotionRedemptionAttemptListQuery, PromotionReportCounts,
         BUDGET_RELEASE_EXPIRED_AUDIT_ACTION, CODE_AUDIT_AGGREGATE_TYPE,
@@ -2247,6 +2270,50 @@ mod tests {
             }),
             version: None,
         }
+    }
+
+    #[test]
+    fn omitted_offer_scope_defaults_by_creating_operator_organization() {
+        let mut input = offer_terms("NONE", "0", "0", None, true);
+        input.redemption_scope = String::new();
+
+        let tenant_operator =
+            PromotionAdminScope::new(100001, 0, "super-admin").expect("tenant admin");
+        let tenant_offer =
+            normalize_offer_input(&tenant_operator, &input).expect("tenant default scope");
+        assert_eq!(tenant_offer.redemption_scope, "GLOBAL");
+
+        let organization_operator =
+            PromotionAdminScope::new(100001, 390920000000000001, "org-user")
+                .expect("organization user");
+        let organization_offer = normalize_offer_input(&organization_operator, &input)
+            .expect("organization default scope");
+        assert_eq!(
+            organization_offer.redemption_scope,
+            "CURRENT_ORGANIZATION"
+        );
+    }
+
+    #[test]
+    fn explicit_offer_scope_is_not_overridden_by_creator_role() {
+        let organization_operator =
+            PromotionAdminScope::new(100001, 390920000000000001, "org-user")
+                .expect("organization user");
+        let mut explicit_global = offer_terms("NONE", "0", "0", None, true);
+        explicit_global.redemption_scope = "GLOBAL".to_owned();
+        explicit_global.redemption_city_codes = vec!["310000".to_owned()];
+        let normalized = normalize_offer_input(&organization_operator, &explicit_global)
+            .expect("explicit global scope");
+        assert_eq!(normalized.redemption_scope, "GLOBAL");
+        assert_eq!(normalized.redemption_city_codes, vec!["310000"]);
+
+        let tenant_operator =
+            PromotionAdminScope::new(100001, 0, "super-admin").expect("tenant admin");
+        let mut explicit_current = offer_terms("NONE", "0", "0", None, true);
+        explicit_current.redemption_scope = "CURRENT_ORGANIZATION".to_owned();
+        let normalized = normalize_offer_input(&tenant_operator, &explicit_current)
+            .expect("explicit current organization scope");
+        assert_eq!(normalized.redemption_scope, "CURRENT_ORGANIZATION");
     }
 
     #[test]

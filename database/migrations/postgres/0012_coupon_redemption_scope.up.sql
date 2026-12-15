@@ -3,17 +3,19 @@
 -- engine: postgres
 -- module: promotion
 -- purpose: Decouple coupon ownership from redemption eligibility.
---   1. Organization-created coupons default to GLOBAL redemption scope, so
---      the platform tenant scope (`organization_id = '0'`) and other
---      organizations can redeem them without rewriting the issuer.
+--   1. Existing offers migrate to GLOBAL redemption scope so previously
+--      organization-created coupons stay usable, including from the platform
+--      tenant scope (`organization_id = '0'`), without rewriting the issuer.
 --   2. Operators can narrow redemption to named organizations
 --      (`SPECIFIED_ORGANIZATIONS`) or only the issuing organization
 --      (`CURRENT_ORGANIZATION`).
 --   3. `redemption_city_codes_json` stores an optional city allow-list. An
 --      empty list means no city restriction; a non-empty list requires the
 --      redemption request to supply a matching `cityCode`.
---   Existing offers migrate to GLOBAL with no city restriction, preserving
---   their current redeemability while fixing the organization-0 bug.
+--   Defaults for newly created offers are resolved by the service from the
+--   creator: tenant-level/system super administrators -> GLOBAL, organization
+--   users -> CURRENT_ORGANIZATION. The column default remains GLOBAL solely as
+--   the safe backfill for existing/legacy rows.
 -- reversible: false
 -- rollback: forward-fix (restoring the old organization-only lookup would
 --   make GLOBAL coupons owned by organizations unusable again)
