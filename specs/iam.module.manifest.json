@@ -1,40 +1,63 @@
 {
- "schemaVersion": 1,
- "kind": "sdkwork.iam.module",
- "moduleId": "promotion",
- "catalogVersion": "1.0.0",
- "domain": "promotion",
- "owner": "sdkwork-promotion",
- "displayName": "promotion module",
- "permissions": {
-  "catalog": [
-   {
-    "code": "commerce.marketing.read",
-    "name": "Read marketing campaigns",
-    "resource": "commerce.marketing",
-    "action": "read",
-    "status": "active",
-    "since": "1.0.0",
-    "replacementCode": null
-   },
-   {
-    "code": "commerce.marketing.manage",
-    "name": "Manage marketing campaigns",
-    "resource": "commerce.marketing",
-    "action": "manage",
-    "status": "active",
-    "since": "1.0.0",
-    "replacementCode": null
-   },
-   {
-    "code": "promotion.app.read",
-    "name": "Read promotion app surfaces",
-    "resource": "promotion.app",
-    "action": "read",
-    "status": "active",
-    "since": "1.0.0",
-    "replacementCode": null
-   }
-  ]
- }
+  "schemaVersion": 1,
+  "kind": "sdkwork.iam.module",
+  "moduleId": "promotion",
+  "catalogVersion": "1.0.0",
+  "domain": "promotion",
+  "owner": "sdkwork-promotion",
+  "displayName": "promotion module",
+  "permissions": {
+    "catalog": [
+      {
+        "code": "commerce.marketing.read",
+        "name": "Read marketing campaigns",
+        "resource": "commerce.marketing",
+        "action": "read",
+        "status": "active",
+        "since": "1.0.0",
+        "replacementCode": null,
+        "group": "promotion.promotion_commerce_marketing"
+      },
+      {
+        "code": "commerce.marketing.manage",
+        "name": "Manage marketing campaigns",
+        "resource": "commerce.marketing",
+        "action": "manage",
+        "status": "active",
+        "since": "1.0.0",
+        "replacementCode": null,
+        "group": "promotion.promotion_commerce_marketing"
+      },
+      {
+        "code": "promotion.app.read",
+        "name": "Read promotion app surfaces",
+        "resource": "promotion.app",
+        "action": "read",
+        "status": "active",
+        "since": "1.0.0",
+        "replacementCode": null,
+        "group": "promotion.promotion_app"
+      }
+    ],
+    "groups": [
+      {
+        "code": "promotion.promotion_app",
+        "name": "App",
+        "description": "Permission bundle owned by promotion for app",
+        "kind": "feature",
+        "status": "active",
+        "since": "1.0.0",
+        "replacementGroup": null
+      },
+      {
+        "code": "promotion.promotion_commerce_marketing",
+        "name": "Commerce Marketing",
+        "description": "Permission bundle owned by promotion for commerce.marketing",
+        "kind": "feature",
+        "status": "active",
+        "since": "1.0.0",
+        "replacementGroup": null
+      }
+    ]
+  }
 }
