@@ -858,23 +858,30 @@ struct CodeBulkResponse {
 
 impl CodeBulkResponse {
     fn from_outcome(v: PromotionCodeBulkOutcome, masks: Vec<String>) -> Self {
-        let mut items = Vec::with_capacity(masks.len());
+        let mut items = Vec::with_capacity(v.items.len());
         let mut rejected_ids = v.rejected_ids;
+        let mut display_targets = v.items;
+        let mask_ids: std::collections::HashSet<String> = masks.iter().filter_map(|value| {
+            let fields = serde_json::from_str::<serde_json::Value>(value).ok()?;
+            fields.get("id")?.as_str().map(str::to_owned)
+        }).collect();
         for value in masks {
+            let Some(id) = serde_json::from_str::<serde_json::Value>(&value).ok().as_ref().and_then(|f| f.get("id")).and_then(serde_json::Value::as_str).map(str::to_owned) else { continue; };
+            if !mask_ids.contains(&id) { continue; }
+            let Some(index) = display_targets.iter().position(|item| item.code_id == id) else { continue; };
+            let target = display_targets.swap_remove(index);
             let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str::<serde_json::Value>(&value) else { continue; };
-            let Some(id) = fields.get("id").and_then(serde_json::Value::as_str).map(str::to_owned) else { continue; };
-            let Some(item) = v.items.iter().find(|item| item.code_id == id) else { continue; };
             match fields.remove("promotion_code") {
-                Some(serde_json::Value::String(code)) => {
-                    let display = CodeBulkItemResponse {
-                        code_last4: promotion_code_last4(&code), code_masked: mask_promotion_code(&code),
-                        code_id: item.code_id.clone(), status: item.status.clone(),
-                    };
-                    items.push(display);
-                }
-                _ => rejected_ids.push(item.code_id.clone()),
+                Some(serde_json::Value::String(code)) => items.push(CodeBulkItemResponse {
+                    code_last4: promotion_code_last4(&code), code_masked: mask_promotion_code(&code),
+                    code_id: target.code_id, status: target.status,
+                }),
+                _ => rejected_ids.push(target.code_id),
             }
         }
+        rejected_ids.extend(mask_ids.iter().filter(|id| !items.iter().any(|item| item.code_id == **id)).cloned());
+        rejected_ids.sort();
+        rejected_ids.dedup();
         let disabled_count = items.iter().filter(|item| item.status == "disabled").count() as i64;
         // skippedCount describes matched targets (including already-disabled ones),
         // not ids that were missing and reported separately in rejectedIds.

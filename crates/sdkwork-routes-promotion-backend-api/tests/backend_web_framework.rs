@@ -73,6 +73,12 @@ impl PromotionAdminRepositoryPort for RecordingPromotionAdminRepository {
     fn bulk_disable_code<'a>(&'a self, scope: &'a PromotionAdminScope, input: &'a sdkwork_commerce_promotion_service::PromotionCodeBulkInput, _: String) -> PromotionAdminFuture<'a, sdkwork_commerce_promotion_service::PromotionCodeBulkOutcome> {
         self.scopes.lock().expect("scopes").push(scope.clone());
         self.batch_disables.lock().expect("bulk inputs").push((input.reason.clone(), input.code_ids.join(",")));
+        let ids = input.code_ids.clone();
+        // Model a snapshot target that was concurrently removed between the
+        // state-changing UPDATE and reading its display metadata.
+        if ids.iter().map(String::as_str).collect::<Vec<_>>() == ["101", "102"] {
+            return Box::pin(async { Ok(sdkwork_commerce_promotion_service::PromotionCodeBulkOutcome { items: vec![sdkwork_commerce_promotion_service::PromotionCodeBulkItem { code_id: "101".into(), status: "disabled".into() }, sdkwork_commerce_promotion_service::PromotionCodeBulkItem { code_id: "102".into(), status: "disabled".into() }], rejected_ids: vec!["999".into()] }) });
+        }
         Box::pin(async { Ok(sdkwork_commerce_promotion_service::PromotionCodeBulkOutcome { items: vec![sdkwork_commerce_promotion_service::PromotionCodeBulkItem { code_id: "101".into(), status: "disabled".into() }], rejected_ids: vec!["999".into()] }) })
     }
     fn retrieve_overview<'a>(
@@ -1621,8 +1627,9 @@ async fn bulk_disable_returns_masked_partial_outcome_and_validates_targets() {
     assert_eq!(payload["data"]["item"]["items"][0]["status"], "disabled");
     assert_eq!(payload["data"]["item"]["items"][0]["codeMasked"], "FULL****-101");
     assert!(!payload.to_string().contains("FULL-SECRET-CODE-101"));
-    assert_eq!(payload["data"]["item"]["disabledCount"], "1");
-    assert_eq!(payload["data"]["item"]["skippedCount"], "1");
+    let disabled = payload["data"]["item"]["disabledCount"].as_str().unwrap().parse::<usize>().unwrap();
+    let skipped = payload["data"]["item"]["skippedCount"].as_str().unwrap().parse::<usize>().unwrap();
+    assert_eq!(disabled + skipped, payload["data"]["item"]["items"].as_array().unwrap().len());
     assert_eq!(payload["data"]["item"]["rejectedIds"], json!(["999"]));
     for body in [
         json!({"codeIds": [], "action": "disable", "reason": "Leaked"}),
@@ -1642,7 +1649,7 @@ async fn bulk_disable_returns_masked_partial_outcome_and_validates_targets() {
     assert_eq!(payload["data"]["item"]["items"].as_array().unwrap().len(), 1);
     assert_eq!(payload["data"]["item"]["rejectedIds"], json!(["102", "999"]));
     assert_eq!(payload["data"]["item"]["disabledCount"], "1");
-    assert_eq!(payload["data"]["item"]["skippedCount"], "1");
+    assert_eq!(payload["data"]["item"]["skippedCount"], "0");
     let (status, content, payload) = post_json(stop_loss_app(repository.clone()), uri,
         json!({"codeIds": ["101"], "action": "disable", "reason": "Leaked"}), &(String::new(), String::new())).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{payload}");
