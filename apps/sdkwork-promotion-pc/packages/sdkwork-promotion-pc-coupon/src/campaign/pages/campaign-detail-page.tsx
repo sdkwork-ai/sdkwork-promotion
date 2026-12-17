@@ -190,7 +190,10 @@ export function PromotionCampaignDetailPage({
         if (result.failures.some((item) => item.failure === 'authentication_required')) {
           setAuthRequired(true);
         }
-        pushToast('warning', failureMessage(result.failures[0].failure, copy));
+        const firstFailure = result.failures[0];
+        if (firstFailure !== undefined) {
+          pushToast('warning', failureMessage(firstFailure.failure, copy));
+        }
       }
     } finally {
       setClaimingAll(false);
