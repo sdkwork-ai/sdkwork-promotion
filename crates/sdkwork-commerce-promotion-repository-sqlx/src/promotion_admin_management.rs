@@ -44,7 +44,7 @@ pub(crate) async fn list_campaigns(
             let total = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM promotion_campaign WHERE tenant_id = $1 AND organization_id = $2 AND ($3 = '%%' OR LOWER(display_name) LIKE $3 OR LOWER(COALESCE(campaign_code, '')) LIKE $3 OR LOWER(campaign_no) LIKE $3) AND ($4 IS NULL OR status = $4)")
                 .bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).bind(&search).bind(query.status.as_deref())
                 .fetch_one(pool).await.map_err(|error| storage("list campaigns", error))?;
-            let sql = format!("SELECT {CAMPAIGN_COLUMNS} FROM promotion_campaign WHERE tenant_id = $1 AND organization_id = $2 AND ($3 = '%%' OR LOWER(display_name) LIKE $3 OR LOWER(COALESCE(campaign_code, '')) LIKE $3 OR LOWER(campaign_no) LIKE $3) AND ($6 IS NULL OR status = $6) ORDER BY created_at DESC LIMIT $4 OFFSET $5");
+            let sql = format!("SELECT {CAMPAIGN_COLUMNS} FROM promotion_campaign WHERE tenant_id = $1 AND organization_id = $2 AND ($3 = '%%' OR LOWER(display_name) LIKE $3 OR LOWER(COALESCE(campaign_code, '')) LIKE $3 OR LOWER(campaign_no) LIKE $3) AND ($6 IS NULL OR status = $6) ORDER BY created_at DESC, id DESC LIMIT $4 OFFSET $5");
             let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(scope.tenant_id.to_string())
                 .bind(scope.organization_id.to_string())
@@ -645,7 +645,7 @@ pub(crate) async fn list_code_batches(
     let (total_items, rows) = match pool {
         AdminPool::Postgres(pool) => {
             let total=sqlx::query_scalar::<_,i64>("SELECT COUNT(*) FROM promotion_code_batch WHERE tenant_id=$1 AND organization_id=$2 AND ($3='%%' OR LOWER(batch_no) LIKE $3) AND ($4 IS NULL OR stock_id=CAST($4 AS TEXT))").bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).bind(&search).bind(query.stock_id).fetch_one(pool).await.map_err(|error|storage("list code batches",error))?;
-            let sql=format!("SELECT {columns} FROM promotion_code_batch WHERE tenant_id=$1 AND organization_id=$2 AND ($3='%%' OR LOWER(batch_no) LIKE $3) AND ($4 IS NULL OR stock_id=CAST($4 AS TEXT)) ORDER BY created_at DESC LIMIT $5 OFFSET $6");
+            let sql=format!("SELECT {columns} FROM promotion_code_batch WHERE tenant_id=$1 AND organization_id=$2 AND ($3='%%' OR LOWER(batch_no) LIKE $3) AND ($4 IS NULL OR stock_id=CAST($4 AS TEXT)) ORDER BY created_at DESC, id DESC LIMIT $5 OFFSET $6");
             let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(scope.tenant_id.to_string())
                 .bind(scope.organization_id.to_string())
@@ -998,7 +998,7 @@ pub(crate) async fn list_distribution_tasks(
     let (total_items, rows) = match pool {
         AdminPool::Postgres(pool) => {
             let total=sqlx::query_scalar::<_,i64>("SELECT COUNT(*) FROM promotion_distribution_task WHERE tenant_id=$1 AND organization_id=$2 AND ($3='%%' OR LOWER(task_no) LIKE $3)").bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).bind(&search).fetch_one(pool).await.map_err(|error|storage("list distribution tasks",error))?;
-            let sql=format!("SELECT {columns} FROM promotion_distribution_task WHERE tenant_id=$1 AND organization_id=$2 AND ($3='%%' OR LOWER(task_no) LIKE $3) ORDER BY created_at DESC LIMIT $4 OFFSET $5");
+            let sql=format!("SELECT {columns} FROM promotion_distribution_task WHERE tenant_id=$1 AND organization_id=$2 AND ($3='%%' OR LOWER(task_no) LIKE $3) ORDER BY created_at DESC, id DESC LIMIT $4 OFFSET $5");
             let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(scope.tenant_id.to_string())
                 .bind(scope.organization_id.to_string())
@@ -1286,7 +1286,7 @@ pub(crate) async fn list_user_coupons(
     let (total_items, rows) = match pool {
         AdminPool::Postgres(pool) => {
             let total=sqlx::query_scalar::<_,i64>("SELECT COUNT(*) FROM promotion_user_coupon WHERE tenant_id=$1 AND organization_id=$2 AND ($3='%%' OR LOWER(coupon_no) LIKE $3 OR LOWER(coupon_code) LIKE $3 OR CAST(owner_user_id AS TEXT) LIKE $3) AND ($4 IS NULL OR status=$4)").bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).bind(&search).bind(query.status.as_deref()).fetch_one(pool).await.map_err(|error|storage("list user coupons",error))?;
-            let sql=format!("SELECT {columns} FROM promotion_user_coupon WHERE tenant_id=$1 AND organization_id=$2 AND ($3='%%' OR LOWER(coupon_no) LIKE $3 OR LOWER(coupon_code) LIKE $3 OR CAST(owner_user_id AS TEXT) LIKE $3) AND ($4 IS NULL OR status=$4) ORDER BY claimed_at DESC LIMIT $5 OFFSET $6");
+            let sql=format!("SELECT {columns} FROM promotion_user_coupon WHERE tenant_id=$1 AND organization_id=$2 AND ($3='%%' OR LOWER(coupon_no) LIKE $3 OR LOWER(coupon_code) LIKE $3 OR CAST(owner_user_id AS TEXT) LIKE $3) AND ($4 IS NULL OR status=$4) ORDER BY created_at DESC, id DESC LIMIT $5 OFFSET $6");
             let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(scope.tenant_id.to_string())
                 .bind(scope.organization_id.to_string())
@@ -1324,7 +1324,7 @@ pub(crate) async fn list_coupon_ledger(
     let (total_items, rows) = match pool {
         AdminPool::Postgres(pool) => {
             let total=sqlx::query_scalar::<_,i64>("SELECT COUNT(*) FROM promotion_coupon_ledger_entry l JOIN promotion_coupon_stock s ON s.tenant_id=l.tenant_id AND s.id=l.stock_id WHERE l.tenant_id=$1 AND s.organization_id=$2 AND ($3='%%' OR LOWER(l.business_no) LIKE $3 OR LOWER(l.business_type) LIKE $3 OR CAST(l.subject_id AS TEXT) LIKE $3)").bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).bind(&search).fetch_one(pool).await.map_err(|error|storage("list coupon ledger",error))?;
-            let sql=format!("SELECT {columns} FROM promotion_coupon_ledger_entry l JOIN promotion_coupon_stock s ON s.tenant_id=l.tenant_id AND s.id=l.stock_id WHERE l.tenant_id=$1 AND s.organization_id=$2 AND ($3='%%' OR LOWER(l.business_no) LIKE $3 OR LOWER(l.business_type) LIKE $3 OR CAST(l.subject_id AS TEXT) LIKE $3) ORDER BY l.created_at DESC LIMIT $4 OFFSET $5");
+            let sql=format!("SELECT {columns} FROM promotion_coupon_ledger_entry l JOIN promotion_coupon_stock s ON s.tenant_id=l.tenant_id AND s.id=l.stock_id WHERE l.tenant_id=$1 AND s.organization_id=$2 AND ($3='%%' OR LOWER(l.business_no) LIKE $3 OR LOWER(l.business_type) LIKE $3 OR CAST(l.subject_id AS TEXT) LIKE $3) ORDER BY l.created_at DESC, l.id DESC LIMIT $4 OFFSET $5");
             let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(scope.tenant_id.to_string())
                 .bind(scope.organization_id.to_string())
@@ -1355,16 +1355,18 @@ pub(crate) async fn list_coupon_ledger(
 /// (`PromotionAdminScope.organization_id == 0` binds `'0'`, and every write path
 /// stores `'0'` for a row that belongs to no organization).
 ///
-/// The predicates are ordered so the ledger indexes can serve them:
-/// `(tenant_id, outcome, ...)` for the outcome filter, `(tenant_id, code_id, ...)`
-/// for the code filter, and `occurred_at` for the sort the indexes carry as
-/// their trailing column.
+/// The default page order is `created_at DESC, id DESC`: the newest attempt
+/// leads and `id DESC` keeps the page continuous when two attempts share the
+/// same second. The attempt recorder is the only writer of this table and
+/// stores the canonical server form (`YYYY-MM-DD HH:MM:SS`) in both
+/// `created_at` and `occurred_at`, so text order is chronological and no
+/// instant expression is wrapped around the column.
 ///
-/// `occurred_at` is ordered as text on purpose: the attempt recorder is its only
-/// writer and always stores the canonical server form (`YYYY-MM-DD HH:MM:SS`),
-/// so text order is chronological. Wrapping it in an instant expression (as the
-/// redemption windows do for mixed-shape columns) would make the ordering
-/// non-indexable.
+/// The predicates are ordered so the ledger indexes can serve them:
+/// `(tenant_id, outcome, ...)` for the outcome filter and
+/// `(tenant_id, code_id, ...)` for the code filter. Those indexes carry
+/// `occurred_at` as their trailing column, so the filtered lookups stay
+/// index-backed while the page order is applied to the bounded match.
 pub(crate) async fn list_redemption_attempts(
     pool: &AdminPool,
     scope: &PromotionAdminScope,
@@ -1387,7 +1389,7 @@ pub(crate) async fn list_redemption_attempts(
             .await
             .map_err(|error| storage("list redemption attempts", error))?;
             let sql = format!(
-                "SELECT {columns} FROM promotion_code_redemption_attempt WHERE {filter} ORDER BY occurred_at DESC, id DESC LIMIT $6 OFFSET $7"
+                "SELECT {columns} FROM promotion_code_redemption_attempt WHERE {filter} ORDER BY created_at DESC, id DESC LIMIT $6 OFFSET $7"
             );
             let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(scope.tenant_id.to_string())
@@ -3404,8 +3406,8 @@ mod tests {
         assert!(body.contains("($4 IS NULL OR outcome=$4)"));
         assert!(body.contains("($5 IS NULL OR code_id=CAST($5 AS TEXT))"));
         // Newest first, with the id as a stable tiebreaker for identical
-        // `occurred_at` values (second-resolution timestamps collide).
-        assert!(body.contains("ORDER BY occurred_at DESC, id DESC"));
+        // `created_at` values (second-resolution timestamps collide).
+        assert!(body.contains("ORDER BY created_at DESC, id DESC"));
         assert!(body.contains("LIMIT $6 OFFSET $7"));
         // The ORDER BY/count shape must stay index-friendly: no function wraps
         // the scoping columns.
@@ -4092,5 +4094,61 @@ mod tests {
                 files.push(path);
             }
         }
+    }
+
+    #[test]
+    fn admin_record_lists_default_to_newest_first_with_an_id_tiebreaker() {
+        let source = include_str!("promotion_admin_management.rs");
+        // Slice the function body first: a bare `source.contains(needle)` would
+        // also match this test's own literal in the included source.
+        for (marker, end_marker, ordering) in [
+            (
+                "pub(crate) async fn list_campaigns",
+                "\npub(crate) async fn retrieve_campaign",
+                "ORDER BY created_at DESC, id DESC LIMIT $4 OFFSET $5",
+            ),
+            (
+                "pub(crate) async fn list_code_batches",
+                "\npub(crate) async fn create_code_batch",
+                "ORDER BY created_at DESC, id DESC LIMIT $5 OFFSET $6",
+            ),
+            (
+                "pub(crate) async fn list_distribution_tasks",
+                "\npub(crate) async fn create_distribution_task",
+                "ORDER BY created_at DESC, id DESC LIMIT $4 OFFSET $5",
+            ),
+            (
+                "pub(crate) async fn list_user_coupons",
+                "\npub(crate) async fn list_coupon_ledger",
+                "ORDER BY created_at DESC, id DESC LIMIT $5 OFFSET $6",
+            ),
+            (
+                "pub(crate) async fn list_coupon_ledger",
+                "\n/// Lists code-redemption attempts",
+                "ORDER BY l.created_at DESC, l.id DESC LIMIT $4 OFFSET $5",
+            ),
+        ] {
+            let body = section(source, marker, end_marker);
+            assert!(
+                body.contains(ordering),
+                "{marker} is missing default order `{ordering}`"
+            );
+        }
+
+        let attempts = section(
+            source,
+            "pub(crate) async fn list_redemption_attempts",
+            "\nenum ManagementRow",
+        );
+        assert!(attempts.contains("ORDER BY created_at DESC, id DESC LIMIT $6 OFFSET $7"));
+        assert!(!attempts.contains("ORDER BY occurred_at DESC, id DESC"));
+
+        // The legacy page-leading columns must no longer be the admin default.
+        let user_coupons = section(
+            source,
+            "pub(crate) async fn list_user_coupons",
+            "\npub(crate) async fn list_coupon_ledger",
+        );
+        assert!(!user_coupons.contains("ORDER BY claimed_at DESC"));
     }
 }

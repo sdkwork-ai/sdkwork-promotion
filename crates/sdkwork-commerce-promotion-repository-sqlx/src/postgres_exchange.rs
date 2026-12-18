@@ -265,3 +265,34 @@ fn string_cell(row: &sqlx::postgres::PgRow, column: &str) -> String {
 fn store_error(context: &str, error: sqlx::Error) -> CommerceServiceError {
     CommerceServiceError::storage(format!("{context}: {error}"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exchange_rule_scope_keeps_the_resolved_organization_and_declared_platform_fallback() {
+        // A missing organization scope resolves to the TENANT sentinel `0`; a
+        // present organization id stays exact for the verified-tenant row.
+        assert_eq!(legacy_appbase_organization_id(Some("7002")), "7002");
+        assert_eq!(legacy_appbase_organization_id(Some(" 7002 ")), "7002");
+        assert_eq!(legacy_appbase_organization_id(Some("0")), "0");
+        assert_eq!(legacy_appbase_organization_id(None), "0");
+        assert_eq!(legacy_appbase_organization_id(Some("   ")), "0");
+
+        // The subject's own (tenant, organization) rule is the primary tier.
+        assert!(EXCHANGE_RULES_FOR_SUBJECT_SQL
+            .contains("(tenant_id = $1::text AND organization_id = $2::text)"));
+        assert!(EXCHANGE_RULES_FOR_SUBJECT_SQL.contains(
+            "ORDER BY CASE WHEN tenant_id = $3::text AND organization_id = $4::text THEN 0 ELSE 1 END"
+        ));
+        // The platform-default catalog tier (configured system tenant and
+        // organization, then its tenant-global `0` row) is the read-only
+        // fallback declared in specs/organization-global-fallback.json.
+        assert!(EXCHANGE_RULES_FOR_SUBJECT_SQL.contains(
+            "OR (tenant_id = $5::text AND (organization_id = $6::text OR organization_id = '0'))"
+        ));
+        assert!(EXCHANGE_RULES_GLOBAL_SQL
+            .contains("AND (organization_id = $2::text OR organization_id = '0')"));
+    }
+}

@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "kind": "sdkwork.organization-global-fallback",
+  "authority": {
+    "spec": "../../sdkwork-specs/API_SPEC.md",
+    "section": "10.4.2"
+  },
+  "declarations": [
+    {
+      "domain": "base-data",
+      "readOnly": true,
+      "operations": [
+        "wallet.exchangeRate.retrieve",
+        "wallet.points.exchangeRules.list"
+      ],
+      "resources": [
+        "commerce_exchange_rule"
+      ],
+      "sources": [
+        "crates/sdkwork-commerce-promotion-repository-sqlx/src/postgres_exchange.rs"
+      ],
+      "fallbackRule": "Read-only points-to-cash exchange-rate reference catalog lookup only. For an authenticated subject, the verified-tenant rule is selected at exactly the subject's resolved organization_id (organization_id = '0' for a TENANT login, the organization id for an ORGANIZATION login); when no applicable tenant rule exists, the platform-default rate catalog in the configured system tenant (PROMOTION_GLOBAL_EXCHANGE_TENANT_ID, default 100001) is consulted, preferring its configured organization row (PROMOTION_GLOBAL_EXCHANGE_ORGANIZATION_ID) and then its tenant-global organization_id = '0' row. The subject-less global catalog read resolves the system tenant and organization tier first and the platform tenant-global organization_id = '0' tier second. A single-rate lookup returns one highest-specificity active rule and list reads are capped. This fallback covers only commerce_exchange_rule rate reference data; coupons, codes, stocks, discount applications, redemptions, points ledgers and all other business records bind the resolved organization scope exactly. No write uses this fallback."
+    }
+  ]
+}

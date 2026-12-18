@@ -31,12 +31,12 @@ WHERE tenant_id = $1 AND organization_id = $2
 "#;
 
 const POSTGRES_OFFER_COUNT_SQL: &str = "SELECT COUNT(*) FROM promotion_offer WHERE tenant_id = $1 AND organization_id = $2 AND deleted_at IS NULL AND ($3 = '%%' OR LOWER(display_name) LIKE $3 OR LOWER(COALESCE(offer_code, '')) LIKE $3) AND ($4 IS NULL OR status = $4)";
-const POSTGRES_OFFER_LIST_SQL: &str = "SELECT o.id, o.campaign_id, o.offer_no, o.offer_code, o.offer_type, o.audience_scope, o.redemption_scope, o.redemption_organization_ids_json, o.redemption_city_codes_json, o.combinability, o.goods_scope, o.display_name, o.description, o.priority, o.starts_at AS starts_at, o.ends_at AS ends_at, o.status, v.discount_type, v.discount_value AS discount_value, v.minimum_amount AS minimum_amount, v.maximum_discount_amount AS maximum_discount_amount, v.currency_code, v.rule_json AS rule_json, o.version, o.updated_at AS updated_at FROM promotion_offer o LEFT JOIN promotion_offer_version v ON v.id = o.current_offer_version_id AND v.tenant_id = o.tenant_id WHERE o.tenant_id = $1 AND o.organization_id = $2 AND o.deleted_at IS NULL AND ($3 = '%%' OR LOWER(o.display_name) LIKE $3 OR LOWER(COALESCE(o.offer_code, '')) LIKE $3) AND ($4 IS NULL OR o.status = $4) ORDER BY o.priority DESC, o.starts_at DESC LIMIT $5 OFFSET $6";
+const POSTGRES_OFFER_LIST_SQL: &str = "SELECT o.id, o.campaign_id, o.offer_no, o.offer_code, o.offer_type, o.audience_scope, o.redemption_scope, o.redemption_organization_ids_json, o.redemption_city_codes_json, o.combinability, o.goods_scope, o.display_name, o.description, o.priority, o.starts_at AS starts_at, o.ends_at AS ends_at, o.status, v.discount_type, v.discount_value AS discount_value, v.minimum_amount AS minimum_amount, v.maximum_discount_amount AS maximum_discount_amount, v.currency_code, v.rule_json AS rule_json, o.version, o.updated_at AS updated_at FROM promotion_offer o LEFT JOIN promotion_offer_version v ON v.id = o.current_offer_version_id AND v.tenant_id = o.tenant_id WHERE o.tenant_id = $1 AND o.organization_id = $2 AND o.deleted_at IS NULL AND ($3 = '%%' OR LOWER(o.display_name) LIKE $3 OR LOWER(COALESCE(o.offer_code, '')) LIKE $3) AND ($4 IS NULL OR o.status = $4) ORDER BY o.created_at DESC, o.id DESC LIMIT $5 OFFSET $6";
 
 
 
 const POSTGRES_STOCK_COUNT_SQL: &str = "SELECT COUNT(*) FROM promotion_coupon_stock WHERE tenant_id = $1 AND organization_id = $2 AND ($3 = '%%' OR LOWER(stock_no) LIKE $3) AND ($4 IS NULL OR status = $4)";
-const POSTGRES_STOCK_LIST_SQL: &str = "SELECT s.id, s.offer_id, s.stock_no, s.stock_type, s.code_issue_mode, s.total_quantity, s.available_quantity, s.claimed_quantity, s.redeemed_quantity, s.locked_quantity, s.per_user_limit, s.claim_starts_at AS claim_starts_at, s.claim_ends_at AS claim_ends_at, s.status, b.total_amount_minor AS budget_amount_minor, b.available_amount_minor AS budget_available_minor, b.reserved_amount_minor AS budget_reserved_minor, b.used_amount_minor AS budget_used_minor FROM promotion_coupon_stock s LEFT JOIN promotion_budget_account b ON b.tenant_id = s.tenant_id AND b.stock_id = s.id WHERE s.tenant_id = $1 AND s.organization_id = $2 AND ($3 = '%%' OR LOWER(s.stock_no) LIKE $3) AND ($4 IS NULL OR s.status = $4) ORDER BY s.created_at DESC LIMIT $5 OFFSET $6";
+const POSTGRES_STOCK_LIST_SQL: &str = "SELECT s.id, s.offer_id, s.stock_no, s.stock_type, s.code_issue_mode, s.total_quantity, s.available_quantity, s.claimed_quantity, s.redeemed_quantity, s.locked_quantity, s.per_user_limit, s.claim_starts_at AS claim_starts_at, s.claim_ends_at AS claim_ends_at, s.status, b.total_amount_minor AS budget_amount_minor, b.available_amount_minor AS budget_available_minor, b.reserved_amount_minor AS budget_reserved_minor, b.used_amount_minor AS budget_used_minor FROM promotion_coupon_stock s LEFT JOIN promotion_budget_account b ON b.tenant_id = s.tenant_id AND b.stock_id = s.id WHERE s.tenant_id = $1 AND s.organization_id = $2 AND ($3 = '%%' OR LOWER(s.stock_no) LIKE $3) AND ($4 IS NULL OR s.status = $4) ORDER BY s.created_at DESC, s.id DESC LIMIT $5 OFFSET $6";
 
 
 
@@ -157,14 +157,14 @@ FROM (
       AND ($5 IS NULL OR pc.code_batch_id = CAST($5 AS TEXT))
 ) c
 WHERE ($6 IS NULL OR c.usage_status = $6)
-ORDER BY c.created_at DESC
+ORDER BY c.created_at DESC, c.id DESC
 LIMIT $7 OFFSET $8
 "#;
 
 
 
 const POSTGRES_APPLICATION_COUNT_SQL: &str = "SELECT COUNT(*) FROM promotion_discount_application a LEFT JOIN promotion_user_coupon uc ON uc.tenant_id = a.tenant_id AND uc.id = a.user_coupon_id WHERE a.tenant_id = $1 AND a.organization_id = $2 AND ($3 = '%%' OR LOWER(a.application_no) LIKE $3 OR LOWER(COALESCE(a.order_no, '')) LIKE $3) AND ($4 IS NULL OR a.status = $4) AND ($5 IS NULL OR uc.code_id = CAST($5 AS TEXT)) AND ($6 IS NULL OR a.user_coupon_id = CAST($6 AS TEXT)) AND ($7 IS NULL OR a.order_id = CAST($7 AS TEXT))";
-const POSTGRES_APPLICATION_LIST_SQL: &str = "SELECT a.id, a.application_no, a.order_id, a.order_no, a.offer_id, a.discount_type, CAST(a.discount_amount AS TEXT) AS discount_amount, a.currency_code, a.status, a.applied_at AS applied_at, a.settled_at AS settled_at, a.released_at AS released_at, a.rolled_back_at AS rolled_back_at FROM promotion_discount_application a LEFT JOIN promotion_user_coupon uc ON uc.tenant_id = a.tenant_id AND uc.id = a.user_coupon_id WHERE a.tenant_id = $1 AND a.organization_id = $2 AND ($3 = '%%' OR LOWER(a.application_no) LIKE $3 OR LOWER(COALESCE(a.order_no, '')) LIKE $3) AND ($4 IS NULL OR a.status = $4) AND ($5 IS NULL OR uc.code_id = CAST($5 AS TEXT)) AND ($6 IS NULL OR a.user_coupon_id = CAST($6 AS TEXT)) AND ($7 IS NULL OR a.order_id = CAST($7 AS TEXT)) ORDER BY a.applied_at DESC LIMIT $8 OFFSET $9";
+const POSTGRES_APPLICATION_LIST_SQL: &str = "SELECT a.id, a.application_no, a.order_id, a.order_no, a.offer_id, a.discount_type, CAST(a.discount_amount AS TEXT) AS discount_amount, a.currency_code, a.status, a.applied_at AS applied_at, a.settled_at AS settled_at, a.released_at AS released_at, a.rolled_back_at AS rolled_back_at FROM promotion_discount_application a LEFT JOIN promotion_user_coupon uc ON uc.tenant_id = a.tenant_id AND uc.id = a.user_coupon_id WHERE a.tenant_id = $1 AND a.organization_id = $2 AND ($3 = '%%' OR LOWER(a.application_no) LIKE $3 OR LOWER(COALESCE(a.order_no, '')) LIKE $3) AND ($4 IS NULL OR a.status = $4) AND ($5 IS NULL OR uc.code_id = CAST($5 AS TEXT)) AND ($6 IS NULL OR a.user_coupon_id = CAST($6 AS TEXT)) AND ($7 IS NULL OR a.order_id = CAST($7 AS TEXT)) ORDER BY a.created_at DESC, a.id DESC LIMIT $8 OFFSET $9";
 
 
 
@@ -1008,9 +1008,10 @@ async fn list_codes(
 /// The three filters are bound equality predicates on raw columns (never a
 /// function over the column), so the planner can still use the existing
 /// indexes: `idx_promotion_discount_application_order` serves `order_id`,
-/// `idx_promotion_discount_application_owner_status` keeps the
-/// `applied_at DESC` sort usable, and `code_id`/`user_coupon_id` resolve
-/// through the `promotion_user_coupon` primary key on the same tenant.
+/// and `code_id`/`user_coupon_id` resolve through the
+/// `promotion_user_coupon` primary key on the same tenant. Without a caller
+/// sort the page is `created_at DESC, id DESC`: the newest application leads
+/// and the id tiebreaker keeps equal timestamps deterministic across pages.
 /// `code_id` is not a column on this table — the application records the user
 /// coupon, and the coupon records the code that produced it — so the filter is
 /// expressed as an equality on the joined coupon, not as a second denormalized
@@ -1150,8 +1151,34 @@ pub(crate) fn decode_error(column: &str, error: sqlx::Error) -> CommerceServiceE
 mod tests {
     use super::{
         POSTGRES_APPLICATION_COUNT_SQL, POSTGRES_APPLICATION_LIST_SQL, POSTGRES_CODE_COUNT_SQL,
-        POSTGRES_CODE_LIST_SQL, POSTGRES_STOCK_LIST_SQL,
+        POSTGRES_CODE_LIST_SQL, POSTGRES_OFFER_LIST_SQL, POSTGRES_STOCK_LIST_SQL,
     };
+
+    #[test]
+    fn admin_record_lists_default_to_newest_first_with_an_id_tiebreaker() {
+        // Offers used to lead with their admin priority, and applications with
+        // their applied time. A caller that passes no sort must instead see the
+        // newest record first: created_at leads and id breaks second-resolution
+        // ties so offset pages stay continuous.
+        assert!(POSTGRES_OFFER_LIST_SQL.contains(
+            "AND ($4 IS NULL OR o.status = $4) ORDER BY o.created_at DESC, o.id DESC LIMIT $5 OFFSET $6"
+        ));
+        assert!(POSTGRES_STOCK_LIST_SQL.contains(
+            "AND ($4 IS NULL OR s.status = $4) ORDER BY s.created_at DESC, s.id DESC LIMIT $5 OFFSET $6"
+        ));
+        assert!(POSTGRES_CODE_LIST_SQL.contains(
+            "WHERE ($6 IS NULL OR c.usage_status = $6)\nORDER BY c.created_at DESC, c.id DESC\nLIMIT $7 OFFSET $8"
+        ));
+        assert!(POSTGRES_APPLICATION_LIST_SQL
+            .contains("ORDER BY a.created_at DESC, a.id DESC LIMIT $8 OFFSET $9"));
+        assert!(!POSTGRES_OFFER_LIST_SQL.contains("o.priority DESC"));
+        assert!(!POSTGRES_APPLICATION_LIST_SQL.contains("a.applied_at DESC"));
+
+        // The offer_id/batch_no pool branches share the same default order.
+        let bulk = include_str!("code_bulk.rs");
+        assert!(bulk.contains("ORDER BY p.created_at DESC, p.id DESC LIMIT "));
+        assert!(bulk.contains("ORDER BY created_at DESC, id DESC LIMIT "));
+    }
 
     #[test]
     fn discount_application_list_filters_by_code_user_coupon_and_order() {
@@ -1180,7 +1207,7 @@ mod tests {
         assert!(POSTGRES_APPLICATION_LIST_SQL.contains(
             "LEFT JOIN promotion_user_coupon uc ON uc.tenant_id = a.tenant_id AND uc.id = a.user_coupon_id"
         ));
-        assert!(POSTGRES_APPLICATION_LIST_SQL.contains("ORDER BY a.applied_at DESC"));
+        assert!(POSTGRES_APPLICATION_LIST_SQL.contains("ORDER BY a.created_at DESC, a.id DESC"));
         assert!(POSTGRES_APPLICATION_LIST_SQL.contains("LIMIT $8 OFFSET $9"));
     }
 
@@ -1272,7 +1299,8 @@ mod tests {
         assert!(POSTGRES_STOCK_LIST_SQL.contains("s.organization_id = $2"));
         assert!(POSTGRES_STOCK_LIST_SQL.contains("($3 = '%%' OR LOWER(s.stock_no) LIKE $3)"));
         assert!(POSTGRES_STOCK_LIST_SQL.contains("($4 IS NULL OR s.status = $4)"));
-        assert!(POSTGRES_STOCK_LIST_SQL.contains("ORDER BY s.created_at DESC LIMIT $5 OFFSET $6"));
+        assert!(POSTGRES_STOCK_LIST_SQL
+            .contains("ORDER BY s.created_at DESC, s.id DESC LIMIT $5 OFFSET $6"));
 
         // Retrieve: same join, still scoped by id + tenant + organization.
         let management = include_str!("promotion_admin_management.rs");
