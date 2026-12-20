@@ -4,11 +4,8 @@ use sdkwork_web_core::{HttpMethod, HttpRoute, HttpRouteManifest};
 // (apis/app-api/promotion/sdkwork-promotion-app-api.openapi.json):
 //   - dual_token_or_anonymous: storefront catalogue reads that admit anonymous
 //     visitors while still resolving a signed-in principal (offer browsing)
-//   - public: display-only configuration with no principal-dependent data
-//     (exchange rates, exchange rules)
 //   - dual_token: user-owned data and state-changing operations
-//     (my coupons, wallet points, redemptions, discount applications,
-//     member cards)
+//     (my coupons, redemptions, discount applications, member cards)
 const HTTP_ROUTES: &[HttpRoute] = &[
     // --- Offer catalogue (optional credential: guest storefront browsing) --
     dual_token_or_anonymous(
@@ -27,16 +24,6 @@ const HTTP_ROUTES: &[HttpRoute] = &[
         HttpMethod::Get,
         "/app/v3/api/promotions/campaigns/{campaignId}",
         "promotions.campaigns.retrieve",
-    ),
-    public(
-        HttpMethod::Get,
-        "/app/v3/api/wallet/exchange_rate",
-        "wallet.exchangeRate",
-    ),
-    public(
-        HttpMethod::Get,
-        "/app/v3/api/wallet/points/exchanges/rules",
-        "points.exchangeRules",
     ),
     // --- My coupons (user-owned data) ------------------------------------
     dual_token(
@@ -63,17 +50,6 @@ const HTTP_ROUTES: &[HttpRoute] = &[
         HttpMethod::Post,
         "/app/v3/api/promotions/user_coupon_claims",
         "promotions.userCoupons.claims.create",
-    ),
-    // --- Wallet points (user-owned data) ---------------------------------
-    dual_token(
-        HttpMethod::Get,
-        "/app/v3/api/wallet/points",
-        "wallet.points.balance",
-    ),
-    dual_token(
-        HttpMethod::Get,
-        "/app/v3/api/wallet/points/history",
-        "wallet.points.history",
     ),
     // --- Redemptions (user operations) -----------------------------------
     dual_token(
@@ -129,10 +105,6 @@ const HTTP_ROUTES: &[HttpRoute] = &[
         "promotions.memberCards.consumptions.create",
     ),
 ];
-
-const fn public(method: HttpMethod, path: &'static str, operation_id: &'static str) -> HttpRoute {
-    HttpRoute::public(method, path, "promotions", operation_id)
-}
 
 const fn dual_token(
     method: HttpMethod,
@@ -202,6 +174,22 @@ mod tests {
         assert_dual_token("POST", "/app/v3/api/promotions/user_coupon_claims");
         assert_dual_token("POST", "/app/v3/api/promotions/codes/redemptions");
         assert_dual_token("GET", "/app/v3/api/promotions/member_cards");
-        assert_dual_token("GET", "/app/v3/api/wallet/points");
+    }
+
+    #[test]
+    fn retired_commerce_wallet_routes_are_not_registered() {
+        let manifest = app_route_manifest();
+        for (method, path) in [
+            ("GET", "/app/v3/api/wallet/exchange_rate"),
+            ("GET", "/app/v3/api/wallet/points/exchanges/rules"),
+            ("GET", "/app/v3/api/wallet/points"),
+            ("GET", "/app/v3/api/wallet/points/history"),
+        ] {
+            assert!(
+                manifest.match_route(method, path).is_none(),
+                "{method} {path} belongs to the retired commerce wallet and must not be \
+                 registered by the promotion route manifest"
+            );
+        }
     }
 }

@@ -3,18 +3,15 @@ use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use sdkwork_commerce_promotion_repository_sqlx::{
-    PostgresCommerceExchangeStore, PostgresCommercePromotionStore,
-};
+use sdkwork_commerce_promotion_repository_sqlx::PostgresCommercePromotionStore;
 use sdkwork_commerce_promotion_service::{
     ApplyPromotionDiscountCommand, ClaimPromotionUserCouponCommand, ConsumeMemberCardCommand,
-    GrantMemberCardCommand, MemberCardConsumptionOutcome, MemberCardListQuery, PointsBalance,
-    PointsBalanceQuery, PointsHistoryItem, PointsHistoryQuery, PromotionCampaignCatalogItem,
-    PromotionCampaignCatalogOffer, PromotionCampaignCatalogQuery, PromotionCodeRedemptionCommand,
-    PromotionCodeRedemptionOutcome, PromotionCodeRedemptionPreview, PromotionCouponBenefit,
-    PromotionMemberCard, PromotionOfferCatalogItem, PromotionOfferCatalogQuery,
-    PromotionUserCouponItem, PromotionUserCouponListQuery, RetrieveMemberCardQuery,
-    ReversePromotionDiscountCommand,
+    GrantMemberCardCommand, MemberCardConsumptionOutcome, MemberCardListQuery,
+    PromotionCampaignCatalogItem, PromotionCampaignCatalogOffer, PromotionCampaignCatalogQuery,
+    PromotionCodeRedemptionCommand, PromotionCodeRedemptionOutcome, PromotionCodeRedemptionPreview,
+    PromotionCouponBenefit, PromotionMemberCard, PromotionOfferCatalogItem,
+    PromotionOfferCatalogQuery, PromotionUserCouponItem, PromotionUserCouponListQuery,
+    RetrieveMemberCardQuery, ReversePromotionDiscountCommand,
 };
 use sdkwork_contract_service::CommerceServiceError;
 use sdkwork_iam_context_service::IamAppContext;
@@ -57,16 +54,6 @@ pub trait CommercePromotionStore: Send + Sync {
         query: PromotionCampaignCatalogQuery,
         campaign_id: &'a str,
     ) -> CommercePromotionFuture<'a, Option<PromotionCampaignCatalogItem>>;
-
-    fn retrieve_points_balance<'a>(
-        &'a self,
-        query: PointsBalanceQuery,
-    ) -> CommercePromotionFuture<'a, PointsBalance>;
-
-    fn list_points_history<'a>(
-        &'a self,
-        query: PointsHistoryQuery,
-    ) -> CommercePromotionFuture<'a, Vec<PointsHistoryItem>>;
 
     fn preview_promotion_code<'a>(
         &'a self,
@@ -244,24 +231,6 @@ struct PromotionCampaignResponse {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct PointsBalanceResponse {
-    available_points: i64,
-    frozen_points: i64,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PointsHistoryItemResponse {
-    id: String,
-    amount: i64,
-    direction: String,
-    balance_after: i64,
-    business_type: String,
-    created_at: String,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
 struct PromotionCodeRedemptionOutcomeResponse {
     message: String,
     amount: String,
@@ -311,20 +280,6 @@ impl CommercePromotionStore for PostgresCommercePromotionStore {
             self.retrieve_promotion_campaign_catalog(&query, campaign_id)
                 .await
         })
-    }
-
-    fn retrieve_points_balance<'a>(
-        &'a self,
-        query: PointsBalanceQuery,
-    ) -> CommercePromotionFuture<'a, PointsBalance> {
-        Box::pin(async move { self.retrieve_points_balance(query).await })
-    }
-
-    fn list_points_history<'a>(
-        &'a self,
-        query: PointsHistoryQuery,
-    ) -> CommercePromotionFuture<'a, Vec<PointsHistoryItem>> {
-        Box::pin(async move { self.list_points_history(query).await })
     }
 
     fn preview_promotion_code<'a>(
@@ -394,11 +349,7 @@ impl CommercePromotionStore for PostgresCommercePromotionStore {
 
 
 pub fn app_promotion_router_with_postgres_pool(pool: PgPool) -> Router {
-    build_app_promotion_router(Arc::new(PostgresCommercePromotionStore::new(pool.clone()))).merge(
-        crate::exchange_router::build_app_exchange_router(Arc::new(
-            PostgresCommerceExchangeStore::new(pool),
-        )),
-    )
+    build_app_promotion_router(Arc::new(PostgresCommercePromotionStore::new(pool)))
 }
 
 pub fn build_app_promotion_router(store: Arc<dyn CommercePromotionStore>) -> Router {
@@ -427,11 +378,6 @@ pub fn build_app_promotion_router(store: Arc<dyn CommercePromotionStore>) -> Rou
         .route(
             "/app/v3/api/promotions/campaigns/{campaignId}",
             get(retrieve_promotion_campaign),
-        )
-        .route("/app/v3/api/wallet/points", get(fetch_points_balance))
-        .route(
-            "/app/v3/api/wallet/points/history",
-            get(fetch_points_history),
         )
         .route(
             "/app/v3/api/promotions/user_coupon_claims",
@@ -528,64 +474,6 @@ async fn find_promotion_user_coupon(
     )?;
     let items = store.list_promotion_user_coupons(query).await?;
     Ok(items.into_iter().find(|item| item.id == user_coupon_id))
-}
-
-async fn fetch_points_balance(
-    State(state): State<AppPromotionState>,
-    runtime_context: Option<Extension<IamAppContext>>,
-    request_context: Option<Extension<WebRequestContext>>,
-) -> Response {
-    let ctx = request_context.as_ref().map(|ext| &ext.0);
-    let subject = match app_runtime_subject_from_extension(runtime_context) {
-        Ok(subject) => subject,
-        Err(message) => return crate::api_response::unauthorized(ctx, message),
-    };
-    let query = match PointsBalanceQuery::new(
-        &subject.tenant_id,
-        subject.organization_id.as_deref(),
-        &subject.user_id,
-    ) {
-        Ok(query) => query,
-        Err(error) => return crate::api_response::map_service_error(ctx, error),
-    };
-
-    match state.store.retrieve_points_balance(query).await {
-        Ok(balance) => crate::api_response::success_item(ctx, map_points_balance(balance)),
-        Err(error) => crate::api_response::map_service_error(ctx, error),
-    }
-}
-
-async fn fetch_points_history(
-    State(state): State<AppPromotionState>,
-    runtime_context: Option<Extension<IamAppContext>>,
-    request_context: Option<Extension<WebRequestContext>>,
-) -> Response {
-    let ctx = request_context.as_ref().map(|ext| &ext.0);
-    let subject = match app_runtime_subject_from_extension(runtime_context) {
-        Ok(subject) => subject,
-        Err(message) => return crate::api_response::unauthorized(ctx, message),
-    };
-    let query = match PointsHistoryQuery::new(
-        &subject.tenant_id,
-        subject.organization_id.as_deref(),
-        &subject.user_id,
-    ) {
-        Ok(query) => query,
-        Err(error) => return crate::api_response::map_service_error(ctx, error),
-    };
-
-    match state.store.list_points_history(query).await {
-        Ok(items) => crate::api_response::success_items(
-            ctx,
-            items
-                .into_iter()
-                .map(map_points_history)
-                .collect::<Vec<_>>(),
-            1,
-            20,
-        ),
-        Err(error) => crate::api_response::map_service_error(ctx, error),
-    }
 }
 
 async fn claim_promotion_user_coupon(
@@ -1204,24 +1092,6 @@ fn map_promotion_user_coupon(value: PromotionUserCouponItem) -> PromotionUserCou
         benefit_kind: value.benefit_kind,
         benefit_amount: value.benefit_amount,
         benefit_currency_code: value.benefit_currency_code,
-    }
-}
-
-fn map_points_balance(value: PointsBalance) -> PointsBalanceResponse {
-    PointsBalanceResponse {
-        available_points: value.available_points,
-        frozen_points: value.frozen_points,
-    }
-}
-
-fn map_points_history(value: PointsHistoryItem) -> PointsHistoryItemResponse {
-    PointsHistoryItemResponse {
-        id: value.id,
-        amount: value.amount,
-        direction: value.direction,
-        balance_after: value.balance_after,
-        business_type: value.business_type,
-        created_at: value.created_at,
     }
 }
 

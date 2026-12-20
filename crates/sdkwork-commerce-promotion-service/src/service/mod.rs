@@ -13,8 +13,6 @@ pub fn promotion_service_contract() -> CommerceServiceContract {
         ],
         vec![
             "promotions.userCoupons.list",
-            "wallet.exchangeRate.retrieve",
-            "wallet.points.exchangeRules.list",
             "promotions.offers.list",
             "promotions.couponStocks.list",
             "promotions.codes.list",

@@ -1,16 +1,11 @@
 pub mod api_response;
 pub mod command_headers;
-pub mod exchange_router;
 pub mod http_route_manifest;
 pub mod promotion_router;
 pub mod routes;
 pub mod subject;
 pub mod web_bootstrap;
 
-pub use exchange_router::{
-    app_exchange_router_with_postgres_pool, build_app_exchange_router, CommerceExchangeFuture,
-    CommerceExchangeStore,
-};
 pub use promotion_router::{
     app_promotion_router_with_postgres_pool, build_app_promotion_router, CommercePromotionFuture,
     CommercePromotionStore,
@@ -31,9 +26,9 @@ use std::sync::Arc;
 /// surfaces in-process and install framework/security once on the combined
 /// router (API_ASSEMBLY_SPEC §4/§6.1). A nested framework layer would run
 /// without the composed route manifest, re-classify every request with
-/// `route_auth = None`, and reject anonymous public routes (offers,
-/// exchange rate, exchange rules) as missing-access-token (40101) even
-/// though the host manifest classifies them as public.
+/// `route_auth = None`, and reject anonymous storefront routes (offer and
+/// campaign catalogue reads) as missing-access-token (40101) even though the
+/// host manifest classifies them as optional-credential.
 pub async fn gateway_mount_business(host: Arc<PromotionServiceHost>) -> Router {
     build_promotion_app_router(host)
 }

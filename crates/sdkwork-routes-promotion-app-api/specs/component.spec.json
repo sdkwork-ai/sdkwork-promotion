@@ -68,9 +68,7 @@
     "providedPorts": [],
     "requiredPorts": [],
     "runtimeEntrypoints": [
-      "app_exchange_router_with_postgres_pool",
       "app_promotion_router_with_postgres_pool",
-      "build_app_exchange_router",
       "build_app_promotion_router",
       "build_promotion_app_router",
       "build_promotion_app_router_with_framework",

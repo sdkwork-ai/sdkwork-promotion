@@ -18,50 +18,6 @@ export class PromotionsCampaignsApi {
   }
 }
 
-export class PromotionsPointsApi {
-  private client: HttpClient;
-
-  constructor(client: HttpClient) {
-    this.client = client;
-  }
-
-
-/** List */
-  async list(requestOptions?: ApiRequestOptions): Promise<NoData> {
-    return this.client.request<NoData>(appApiPath(`/wallet/points/exchanges/rules`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, skipAuth: true, sdkworkUnwrapKind: 'data' });
-  }
-}
-
-export class PromotionsWalletPointsApi {
-  private client: HttpClient;
-
-  constructor(client: HttpClient) {
-    this.client = client;
-  }
-
-
-/** List */
-  async list(requestOptions?: ApiRequestOptions): Promise<NoData> {
-    return this.client.request<NoData>(appApiPath(`/wallet/points`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, sdkworkUnwrapKind: 'data' });
-  }
-}
-
-export class PromotionsWalletApi {
-  private client: HttpClient;
-  public readonly points: PromotionsWalletPointsApi;
-
-  constructor(client: HttpClient) {
-    this.client = client;
-    this.points = new PromotionsWalletPointsApi(client);
-  }
-
-
-/** List */
-  async list(requestOptions?: ApiRequestOptions): Promise<NoData> {
-    return this.client.request<NoData>(appApiPath(`/wallet/exchange_rate`), { ...(requestOptions?.signal !== undefined ? { signal: requestOptions.signal } : {}), ...(requestOptions?.timeout !== undefined ? { timeout: requestOptions.timeout } : {}), method: 'GET' as any, skipAuth: true, sdkworkUnwrapKind: 'data' });
-  }
-}
-
 export class PromotionsMemberCardsConsumptionsApi {
   private client: HttpClient;
 
@@ -269,8 +225,6 @@ export class PromotionsApi {
   public readonly offers: PromotionsOffersApi;
   public readonly userCoupons: PromotionsUserCouponsApi;
   public readonly memberCards: PromotionsMemberCardsApi;
-  public readonly wallet: PromotionsWalletApi;
-  public readonly points: PromotionsPointsApi;
   public readonly campaigns: PromotionsCampaignsApi;
 
   constructor(client: HttpClient) {
@@ -279,8 +233,6 @@ export class PromotionsApi {
     this.offers = new PromotionsOffersApi(client);
     this.userCoupons = new PromotionsUserCouponsApi(client);
     this.memberCards = new PromotionsMemberCardsApi(client);
-    this.wallet = new PromotionsWalletApi(client);
-    this.points = new PromotionsPointsApi(client);
     this.campaigns = new PromotionsCampaignsApi(client);
   }
 

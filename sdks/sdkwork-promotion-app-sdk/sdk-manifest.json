@@ -30,7 +30,7 @@
     "manualTransports": []
   },
   "sdkDependencies": [],
-  "ownerOnlyOperationCount": 22,
+  "ownerOnlyOperationCount": 18,
   "languages": [
     {
       "language": "typescript",
