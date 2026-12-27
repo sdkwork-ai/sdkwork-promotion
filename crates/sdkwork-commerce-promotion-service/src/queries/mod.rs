@@ -1,7 +1,7 @@
-#[derive(Clone, Debug, Eq, PartialEq)]
+﻿#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PromotionUserCouponListQuery {
     pub owner_user_id: String,
-    pub organization_id: Option<String>,
+    pub organization_id: String,
     pub status: Option<String>,
     pub tenant_id: String,
 }
@@ -14,21 +14,21 @@ pub struct PromotionUserCouponDetailQuery {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PointsBalanceQuery {
-    pub organization_id: Option<String>,
+    pub organization_id: String,
     pub owner_user_id: String,
     pub tenant_id: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PointsHistoryQuery {
-    pub organization_id: Option<String>,
+    pub organization_id: String,
     pub owner_user_id: String,
     pub tenant_id: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AppCommerceSubject {
-    pub organization_id: Option<String>,
+    pub organization_id: String,
     pub tenant_id: String,
     pub user_id: String,
 }
@@ -52,7 +52,7 @@ impl PromotionUserCouponListQuery {
 
         Ok(Self {
             owner_user_id: owner_user_id.trim().to_string(),
-            organization_id: optional_text(organization_id),
+            organization_id: crate::validation::require_organization_id(organization_id)?,
             status: optional_text(status),
             tenant_id: tenant_id.trim().to_string(),
         })
@@ -69,7 +69,7 @@ impl PointsBalanceQuery {
         crate::validation::require_non_empty("owner_user_id", owner_user_id)?;
 
         Ok(Self {
-            organization_id: optional_text(organization_id),
+            organization_id: crate::validation::require_organization_id(organization_id)?,
             owner_user_id: owner_user_id.trim().to_string(),
             tenant_id: tenant_id.trim().to_string(),
         })
@@ -86,7 +86,7 @@ impl PointsHistoryQuery {
         crate::validation::require_non_empty("owner_user_id", owner_user_id)?;
 
         Ok(Self {
-            organization_id: optional_text(organization_id),
+            organization_id: crate::validation::require_organization_id(organization_id)?,
             owner_user_id: owner_user_id.trim().to_string(),
             tenant_id: tenant_id.trim().to_string(),
         })
@@ -103,7 +103,7 @@ impl AppCommerceSubject {
         crate::validation::require_non_empty("user_id", user_id)?;
 
         Ok(Self {
-            organization_id: optional_text(organization_id),
+            organization_id: crate::validation::require_organization_id(organization_id)?,
             tenant_id: tenant_id.trim().to_string(),
             user_id: user_id.trim().to_string(),
         })
@@ -119,7 +119,7 @@ fn optional_text(value: Option<&str>) -> Option<String> {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MemberCardListQuery {
-    pub organization_id: Option<String>,
+    pub organization_id: String,
     pub owner_user_id: String,
     pub tenant_id: String,
 }
@@ -133,10 +133,7 @@ impl MemberCardListQuery {
         crate::validation::require_non_empty("tenant_id", tenant_id)?;
         crate::validation::require_non_empty("owner_user_id", owner_user_id)?;
         Ok(Self {
-            organization_id: organization_id
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_string),
+            organization_id: crate::validation::require_organization_id(organization_id)?,
             owner_user_id: owner_user_id.trim().to_string(),
             tenant_id: tenant_id.trim().to_string(),
         })
@@ -146,7 +143,7 @@ impl MemberCardListQuery {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RetrieveMemberCardQuery {
     pub card_id: String,
-    pub organization_id: Option<String>,
+    pub organization_id: String,
     pub owner_user_id: String,
     pub tenant_id: String,
 }
@@ -163,10 +160,7 @@ impl RetrieveMemberCardQuery {
         crate::validation::require_non_empty("card_id", card_id)?;
         Ok(Self {
             card_id: card_id.trim().to_string(),
-            organization_id: organization_id
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_string),
+            organization_id: crate::validation::require_organization_id(organization_id)?,
             owner_user_id: owner_user_id.trim().to_string(),
             tenant_id: tenant_id.trim().to_string(),
         })

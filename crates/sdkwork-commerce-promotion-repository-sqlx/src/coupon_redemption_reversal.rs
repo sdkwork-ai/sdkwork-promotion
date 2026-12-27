@@ -1,4 +1,4 @@
-//! Reversal of the coupon-code redemption one order consumed.
+﻿//! Reversal of the coupon-code redemption one order consumed.
 //!
 //! The order refund workflow owns the refund decision; promotion owns the
 //! coupon evidence. [`PostgresCommercePromotionStore::reverse_promotion_code_redemption_for_order`]
@@ -9,7 +9,7 @@
 //!    `order_id` identity the redemption persisted on the attempt row and on the
 //!    coupon's `request_no`);
 //! 2. the append-only `promotion_coupon_ledger_entry` debit the redemption wrote,
-//!    by appending its exact opposite — never more than was granted;
+//!    by appending its exact opposite 鈥?never more than was granted;
 //! 3. the stock/code counters the redemption consumed, only for a code that
 //!    consumed a stock/code slot at redemption time (a coupon already claimed
 //!    consumed its slot at claim time and therefore only returns to the wallet);
@@ -35,7 +35,7 @@ use sqlx::{Postgres, Transaction};
 
 use crate::postgres_promotion::{
     current_timestamp_string, integer_cell, lock_expiry_timestamp, optional_string_cell,
-    organization_binding, record_expiry_timestamp, stable_storage_id, store_error, string_cell,
+    record_expiry_timestamp, stable_storage_id, store_error, string_cell,
     PostgresCommercePromotionStore,
 };
 
@@ -258,7 +258,7 @@ fn reversal_request_hash(command: &ReversePromotionCodeRedemptionForOrderCommand
     stable_storage_id(&[
         "reverse-code-redemption",
         &command.tenant_id,
-        command.organization_id.as_deref().unwrap_or("global"),
+        command.organization_id.as_str(),
         &command.owner_user_id,
         &command.order_id,
         command.user_coupon_id.as_deref().unwrap_or("none"),
@@ -271,6 +271,7 @@ fn reversal_idempotency_id(command: &ReversePromotionCodeRedemptionForOrderComma
     stable_storage_id(&[
         "idem",
         &command.tenant_id,
+        &command.organization_id,
         PROMOTION_CODE_REDEMPTION_REVERSAL_SCOPE,
         &command.idempotency_key,
     ])
@@ -281,6 +282,7 @@ fn reversal_ledger_entry_id(command: &ReversePromotionCodeRedemptionForOrderComm
     stable_storage_id(&[
         "promotion-coupon-ledger-entry-reversal",
         &command.tenant_id,
+        &command.organization_id,
         &command.order_id,
     ])
 }
@@ -291,6 +293,7 @@ fn reversal_audit_event_id(command: &ReversePromotionCodeRedemptionForOrderComma
         "audit-event",
         CODE_REDEMPTION_REVERSAL_AUDIT_ACTION,
         &command.tenant_id,
+        &command.organization_id,
         &command.order_id,
     ])
 }
@@ -307,12 +310,16 @@ async fn load_reversal_idempotency_row(
         r#"
         SELECT request_hash, response_json, status, locked_until
         FROM commerce_idempotency_key
-        WHERE tenant_id = $1 AND scope = $2 AND idempotency_key = $3
+        WHERE tenant_id = $1
+          AND organization_id = $2
+          AND scope = $3
+          AND idempotency_key = $4
         LIMIT 1
         FOR UPDATE
        "#,
     )
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(PROMOTION_CODE_REDEMPTION_REVERSAL_SCOPE)
     .bind(&command.idempotency_key)
     .fetch_optional(&mut **tx)
@@ -336,13 +343,17 @@ async fn refresh_reversal_idempotency_lock(
         r#"
         UPDATE commerce_idempotency_key
         SET status = 'locked', locked_until = $1, expires_at = $2, updated_at = $3
-        WHERE tenant_id = $4 AND scope = $5 AND idempotency_key = $6
+        WHERE tenant_id = $4
+          AND organization_id = $5
+          AND scope = $6
+          AND idempotency_key = $7
        "#,
     )
     .bind(&lock_expiry)
     .bind(&record_expiry)
     .bind(now)
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(PROMOTION_CODE_REDEMPTION_REVERSAL_SCOPE)
     .bind(&command.idempotency_key)
     .execute(&mut **tx)
@@ -375,7 +386,7 @@ async fn insert_reversal_idempotency_lock(
     )
     .bind(reversal_idempotency_id(command))
     .bind(&command.tenant_id)
-    .bind(organization_binding(command.organization_id.as_deref()))
+    .bind(command.organization_id.as_str())
     .bind(PROMOTION_CODE_REDEMPTION_REVERSAL_SCOPE)
     .bind(&command.idempotency_key)
     .bind(request_hash)
@@ -404,12 +415,16 @@ async fn complete_reversal_idempotency(
         r#"
         UPDATE commerce_idempotency_key
         SET response_json = $1, status = 'completed', locked_until = NULL, updated_at = $2
-        WHERE tenant_id = $3 AND scope = $4 AND idempotency_key = $5
+        WHERE tenant_id = $3
+          AND organization_id = $4
+          AND scope = $5
+          AND idempotency_key = $6
        "#,
     )
     .bind(reversal_outcome_json(outcome))
     .bind(now)
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(PROMOTION_CODE_REDEMPTION_REVERSAL_SCOPE)
     .bind(&command.idempotency_key)
     .execute(&mut **tx)
@@ -517,12 +532,14 @@ async fn load_order_redemption_link(
         FROM promotion_code_redemption_attempt a
         JOIN promotion_user_coupon c
           ON c.tenant_id = a.tenant_id
+         AND c.organization_id = a.organization_id
          AND c.id = a.user_coupon_id
         JOIN promotion_coupon_stock s
           ON s.tenant_id = c.tenant_id
+         AND s.organization_id = c.organization_id
          AND s.id = c.stock_id
         WHERE a.tenant_id = CAST($1 AS TEXT)
-          AND ((a.organization_id = CAST($2 AS TEXT)) OR (a.organization_id = '0' AND $2 IS NULL))
+          AND a.organization_id = CAST($2 AS TEXT)
           AND a.order_id = CAST($3 AS TEXT)
           AND a.channel = 'code'
           AND a.outcome = 'succeeded'
@@ -537,7 +554,7 @@ async fn load_order_redemption_link(
        "#,
     )
     .bind(&command.tenant_id)
-    .bind(command.organization_id.as_deref())
+    .bind(&command.organization_id)
     .bind(&command.order_id)
     .bind(USER_SUBJECT_TYPE)
     .bind(&command.owner_user_id)
@@ -580,11 +597,13 @@ async fn load_completed_reversal(
         SELECT user_coupon_id, quantity_delta
         FROM promotion_coupon_ledger_entry
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND id = CAST($2 AS TEXT)
+          AND organization_id = CAST($2 AS TEXT)
+          AND id = CAST($3 AS TEXT)
         LIMIT 1
        "#,
     )
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(reversal_ledger_entry_id(command))
     .fetch_optional(&mut **tx)
     .await
@@ -680,8 +699,9 @@ async fn load_redemption_ledger_entry(
         SELECT quantity_delta, business_no
         FROM promotion_coupon_ledger_entry
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND user_coupon_id = CAST($2 AS TEXT)
-          AND request_no = CAST($3 AS TEXT)
+          AND organization_id = CAST($2 AS TEXT)
+          AND user_coupon_id = CAST($3 AS TEXT)
+          AND request_no = CAST($4 AS TEXT)
           AND business_type = 'redeem'
         ORDER BY created_at DESC, id DESC
         LIMIT 1
@@ -689,6 +709,7 @@ async fn load_redemption_ledger_entry(
        "#,
     )
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(&link.user_coupon_id)
     .bind(&command.order_id)
     .fetch_optional(&mut **tx)
@@ -726,14 +747,16 @@ async fn restore_claimed_coupon(
         UPDATE promotion_user_coupon
         SET status = 'claimed', redeemed_at = NULL, updated_at = $1
         WHERE tenant_id = CAST($2 AS TEXT)
-          AND id = CAST($3 AS TEXT)
+          AND organization_id = CAST($3 AS TEXT)
+          AND id = CAST($4 AS TEXT)
           AND subject_type = 'user'
-          AND subject_id = CAST($4 AS TEXT)
+          AND subject_id = CAST($5 AS TEXT)
           AND LOWER(COALESCE(status, '')) = 'redeemed'
        "#,
     )
     .bind(now)
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(&link.user_coupon_id)
     .bind(&command.owner_user_id)
     .execute(&mut **tx)
@@ -764,15 +787,17 @@ async fn void_issued_coupon(
             void_reason = $2,
             updated_at = $1
         WHERE tenant_id = CAST($3 AS TEXT)
-          AND id = CAST($4 AS TEXT)
+          AND organization_id = CAST($4 AS TEXT)
+          AND id = CAST($5 AS TEXT)
           AND subject_type = 'user'
-          AND subject_id = CAST($5 AS TEXT)
+          AND subject_id = CAST($6 AS TEXT)
           AND LOWER(COALESCE(status, '')) = 'redeemed'
        "#,
     )
     .bind(now)
     .bind(reversal_void_reason(command.reason.as_deref()))
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(&link.user_coupon_id)
     .bind(&command.owner_user_id)
     .execute(&mut **tx)
@@ -825,7 +850,8 @@ async fn restore_code_redemption_counters(
             version = version + 1,
             updated_at = $2
         WHERE tenant_id = CAST($3 AS TEXT)
-          AND id = CAST($4 AS TEXT)
+          AND organization_id = CAST($4 AS TEXT)
+          AND id = CAST($5 AS TEXT)
           AND claimed_quantity >= 1
           AND redeemed_quantity >= 1
         RETURNING available_quantity
@@ -834,6 +860,7 @@ async fn restore_code_redemption_counters(
     .bind(requires_stock_quantity)
     .bind(now)
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(&link.stock_id)
     .fetch_optional(&mut **tx)
     .await
@@ -854,12 +881,14 @@ async fn restore_code_redemption_counters(
             version = version + 1,
             updated_at = $1
         WHERE tenant_id = CAST($2 AS TEXT)
-          AND id = CAST($3 AS TEXT)
+          AND organization_id = CAST($3 AS TEXT)
+          AND id = CAST($4 AS TEXT)
           AND claimed_quantity >= 1
        "#,
     )
     .bind(now)
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(code_id)
     .execute(&mut **tx)
     .await
@@ -907,7 +936,7 @@ async fn append_reversal_ledger_entry(
     .bind(&ledger_id)
     .bind(sdkwork_utils_rust::uuid())
     .bind(&command.tenant_id)
-    .bind(organization_binding(command.organization_id.as_deref()))
+    .bind(command.organization_id.as_str())
     .bind(&link.stock_id)
     .bind(&link.user_coupon_id)
     .bind(&link.offer_id)
@@ -973,7 +1002,7 @@ async fn append_reversal_audit_event(
     .bind(reversal_audit_event_id(command))
     .bind(sdkwork_utils_rust::uuid())
     .bind(&command.tenant_id)
-    .bind(organization_binding(command.organization_id.as_deref()))
+    .bind(command.organization_id.as_str())
     .bind(&command.owner_user_id)
     .bind(CODE_REDEMPTION_REVERSAL_AUDIT_ACTION)
     .bind(USER_COUPON_AUDIT_AGGREGATE_TYPE)
@@ -1232,7 +1261,7 @@ mod tests {
             "order coupon redemption reversed"
         );
         assert_eq!(reversal_void_reason(Some("refunded")), "refunded");
-        let long = "错".repeat(600);
+        let long = "閿?.repeat(600);
         let truncated = reversal_void_reason(Some(&long));
         assert_eq!(truncated.chars().count(), REVERSAL_VOID_REASON_MAX_CHARS);
         assert_eq!(truncated.len(), REVERSAL_VOID_REASON_MAX_CHARS * 3);

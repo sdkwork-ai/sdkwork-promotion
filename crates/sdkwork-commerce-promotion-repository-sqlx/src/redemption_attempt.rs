@@ -1,4 +1,4 @@
-//! Evidence ledger for promotion-code redemption attempts.
+﻿//! Evidence ledger for promotion-code redemption attempts.
 //!
 //! Every redemption attempt is written to `promotion_code_redemption_attempt`,
 //! whether it succeeded or failed, so support can answer "why was this code
@@ -25,8 +25,6 @@ use sdkwork_contract_service::{
     CommerceServiceError, CommerceServiceErrorKind, PromotionCodeRedemptionFailure,
 };
 use sqlx::{PgPool, Postgres, Transaction};
-
-use crate::postgres_promotion::organization_binding;
 
 /// `outcome` value for a redemption that completed and granted the benefit.
 pub(crate) const OUTCOME_SUCCEEDED: &str = "succeeded";
@@ -244,7 +242,7 @@ pub(crate) async fn insert_redemption_attempt_in_tx(
 /// been dropped, so this row survives the rollback.
 ///
 /// A write failure must never replace the business rejection the client is about
-/// to receive, so the error is logged and swallowed — the original
+/// to receive, so the error is logged and swallowed 鈥?the original
 /// `CommerceServiceError` still travels back to the caller unchanged.
 pub(crate) async fn record_redemption_failure_attempt(
     pool: &PgPool,
@@ -259,7 +257,7 @@ pub(crate) async fn record_redemption_failure_attempt(
     let detail = failure_detail(error.message());
     let record = RedemptionAttemptRecord {
         tenant_id: &command.tenant_id,
-        organization_id: organization_binding(command.organization_id.as_deref()),
+        organization_id: command.organization_id.as_str(),
         code_id: resolved.map(|target| target.code_id.as_str()),
         stock_id: resolved.map(|target| target.stock_id.as_str()),
         offer_id: resolved.map(|target| target.offer_id.as_str()),
@@ -415,7 +413,7 @@ mod tests {
             PromotionCodeRedemptionFailure::BenefitInvalid.ledger_code()
         );
 
-        // Everything else — storage faults, locks, unknown states — is internal.
+        // Everything else 鈥?storage faults, locks, unknown states 鈥?is internal.
         for error in [
             CommerceServiceError::storage("failed to load promotion code: connection reset"),
             CommerceServiceError::locked("row is locked"),
@@ -523,7 +521,7 @@ mod tests {
         let short = "promotion code is invalid or unavailable";
         assert_eq!(failure_detail(short), short);
 
-        let long = "错".repeat(600);
+        let long = "閿?.repeat(600);
         let truncated = failure_detail(&long);
         assert_eq!(truncated.chars().count(), 512);
         // 512 characters, 1536 bytes: the column counts characters, so a byte
@@ -639,13 +637,13 @@ mod tests {
         assert!(binds.contains(".bind(record.organization_id)"));
         assert!(!binds.contains("organization_id.as_deref()"));
 
-        // Both record builders (success and failure) go through the sentinel
-        // helper shared with every other promotion insert. The needle is
-        // assembled at runtime so this assertion cannot match its own source.
-        let sentinel_call = ["organization_", "binding("].concat();
-        assert_eq!(source.matches(sentinel_call.as_str()).count(), 2);
+        // Both record builders bind the concrete resolved organization scope
+        // from the command; no optional/sentinel helper may reappear.
+        let forbidden_helper = ["organization_", "binding("].concat();
+        assert!(!source.contains(&forbidden_helper));
         let promotion_source = include_str!("postgres_promotion.rs");
-        assert!(promotion_source.contains("organization_id: organization_binding("));
+        assert!(!promotion_source.contains(&forbidden_helper));
+        assert!(promotion_source.contains("organization_id: command.organization_id.as_str()"));
     }
 
     /// Columns of one `CREATE TABLE IF NOT EXISTS <table> ( ... )` block, in

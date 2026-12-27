@@ -85,18 +85,26 @@ impl RedemptionScopeConfig {
     /// Checks the organization portion of the scope. City is checked separately
     /// because claiming a city-restricted coupon is allowed before a redemption
     /// city is known.
+    ///
+    /// Ownership is always enforced first: a coupon owned by one organization is
+    /// never usable by another organization or by the tenant-global plane, even
+    /// when its legacy redemption mode is `GLOBAL` or names the caller in
+    /// `SPECIFIED_ORGANIZATIONS`. Promotion has no declared cross-organization
+    /// redemption contract, so a mismatched owner fails closed.
     pub fn organization_allows(
         &self,
         owner_organization_id: &str,
-        current_organization_id: Option<&str>,
+        current_organization_id: &str,
     ) -> bool {
-        let current = organization_binding_id(current_organization_id);
-        let owner = organization_binding_id(Some(owner_organization_id));
+        let current = current_organization_id.trim();
+        let owner = owner_organization_id.trim();
+        if current.is_empty() || owner.is_empty() || current != owner {
+            return false;
+        }
         match self.mode.as_str() {
-            REDEMPTION_SCOPE_GLOBAL => true,
-            REDEMPTION_SCOPE_CURRENT_ORGANIZATION => current == owner,
+            REDEMPTION_SCOPE_GLOBAL | REDEMPTION_SCOPE_CURRENT_ORGANIZATION => true,
             REDEMPTION_SCOPE_SPECIFIED_ORGANIZATIONS => {
-                self.organization_ids.iter().any(|id| id == &current)
+                self.organization_ids.iter().any(|id| id == current)
             }
             _ => false,
         }
@@ -120,15 +128,6 @@ impl RedemptionScopeConfig {
 /// Normalizes an organization reference or city code for comparison/storage.
 pub fn normalize_scope_token(value: &str) -> String {
     value.trim().to_uppercase()
-}
-
-/// The tenant-level sentinel used by the database and the IAM context.
-pub fn organization_binding_id(organization_id: Option<&str>) -> String {
-    organization_id
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
-        .unwrap_or_else(|| "0".to_owned())
 }
 
 fn normalize_city_code(value: &str) -> Option<String> {
@@ -201,26 +200,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_scope_is_global_and_allows_tenant_level_redemption() {
+    fn default_scope_is_global_but_never_crosses_owner_scope() {
         let scope = RedemptionScopeConfig::global();
         assert_eq!(scope.mode, "GLOBAL");
-        assert!(scope.organization_allows("390920000000000001", Some("0")));
-        assert!(scope.organization_allows("390920000000000001", None));
-        assert!(scope.organization_allows("390920000000000001", Some("another-org")));
+        assert!(scope.organization_allows("390920000000000001", "390920000000000001"));
+        // Exact owner scope is mandatory: tenant-global or another organization
+        // never redeems another owner's coupon.
+        assert!(!scope.organization_allows("390920000000000001", "0"));
+        assert!(!scope.organization_allows("390920000000000001", "another-org"));
         assert!(scope.city_allows(None));
     }
 
     #[test]
-    fn current_organization_is_decoupled_from_owner_organization() {
+    fn current_organization_matches_exact_owner_scope() {
         let scope =
             RedemptionScopeConfig::new("CURRENT_ORGANIZATION", &[], &[]).expect("current scope");
-        assert!(scope.organization_allows("org-a", Some("org-a")));
-        assert!(!scope.organization_allows("org-a", Some("0")));
-        assert!(!scope.organization_allows("org-a", Some("org-b")));
+        assert!(scope.organization_allows("org-a", "org-a"));
+        assert!(!scope.organization_allows("org-a", "0"));
+        assert!(!scope.organization_allows("org-a", "org-b"));
     }
 
     #[test]
-    fn specified_organizations_support_multiple_ids_and_platform_sentinel() {
+    fn specified_organizations_match_only_the_exact_owner_scope() {
         let scope = RedemptionScopeConfig::new(
             "SPECIFIED_ORGANIZATIONS",
             &[
@@ -233,9 +234,10 @@ mod tests {
         )
         .expect("specified scope");
         assert_eq!(scope.organization_ids, vec!["0", "org-a", "org-b"]);
-        assert!(scope.organization_allows("org-owner", None));
-        assert!(scope.organization_allows("org-owner", Some("org-a")));
-        assert!(!scope.organization_allows("org-owner", Some("org-c")));
+        assert!(scope.organization_allows("org-a", "org-a"));
+        assert!(!scope.organization_allows("org-owner", "org-a"));
+        assert!(!scope.organization_allows("org-a", "org-c"));
+        assert!(!scope.organization_allows("org-a", "0"));
     }
 
     #[test]

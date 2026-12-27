@@ -1,4 +1,4 @@
-//! Pure monetary discount computation for one discount application.
+﻿//! Pure monetary discount computation for one discount application.
 //!
 //! The offer version stores its terms as decimal-major strings
 //! (`discount_type`, `discount_value`, `minimum_amount`,

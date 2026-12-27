@@ -439,7 +439,7 @@ async fn fetch_promotion_user_coupons(
     };
     let query = match PromotionUserCouponListQuery::new(
         &subject.tenant_id,
-        subject.organization_id.as_deref(),
+        Some(subject.organization_id.as_str()),
         &subject.user_id,
         query.status.as_deref(),
     ) {
@@ -468,7 +468,7 @@ async fn find_promotion_user_coupon(
 ) -> Result<Option<PromotionUserCouponItem>, CommerceServiceError> {
     let query = PromotionUserCouponListQuery::new(
         &subject.tenant_id,
-        subject.organization_id.as_deref(),
+        Some(subject.organization_id.as_str()),
         &subject.user_id,
         None,
     )?;
@@ -499,7 +499,7 @@ async fn claim_promotion_user_coupon(
     };
     let command = match ClaimPromotionUserCouponCommand::new(
         &subject.tenant_id,
-        subject.organization_id.as_deref(),
+        Some(subject.organization_id.as_str()),
         &subject.user_id,
         &body.offer_id,
         &write_headers.request_no,
@@ -544,7 +544,7 @@ async fn apply_promotion_discount(
     };
     let command = match ApplyPromotionDiscountCommand::new(
         &subject.tenant_id,
-        subject.organization_id.as_deref(),
+        Some(subject.organization_id.as_str()),
         &subject.user_id,
         &body.order_id,
         &body.user_coupon_id,
@@ -585,7 +585,7 @@ async fn reverse_promotion_discount(
     };
     let command = match ReversePromotionDiscountCommand::new(
         &subject.tenant_id,
-        subject.organization_id.as_deref(),
+        Some(subject.organization_id.as_str()),
         &subject.user_id,
         &body.user_coupon_id,
         &write_headers.request_no,
@@ -647,7 +647,7 @@ async fn preview_promotion_code(
     };
     let command = match PromotionCodeRedemptionCommand::new(
         &subject.tenant_id,
-        subject.organization_id.as_deref(),
+        Some(subject.organization_id.as_str()),
         &subject.user_id,
         &code,
         &fallback_request_no(&subject, &code, "preview"),
@@ -697,7 +697,7 @@ async fn redeem_promotion_code(
     };
     let command = match PromotionCodeRedemptionCommand::new(
         &subject.tenant_id,
-        subject.organization_id.as_deref(),
+        Some(subject.organization_id.as_str()),
         &subject.user_id,
         &code,
         &write_headers.request_no,
@@ -723,10 +723,13 @@ async fn fetch_promotion_offers(
     request_context: Option<Extension<WebRequestContext>>,
 ) -> Response {
     let ctx = request_context.as_ref().map(|ext| &ext.0);
-    let subject = catalog_runtime_subject(ctx);
+    let subject = match catalog_runtime_subject(ctx) {
+        Ok(subject) => subject,
+        Err(message) => return crate::api_response::internal_error(ctx, message),
+    };
     let query = match PromotionOfferCatalogQuery::new(
         &subject.tenant_id,
-        subject.organization_id.as_deref(),
+        Some(subject.organization_id.as_str()),
     ) {
         Ok(query) => query,
         Err(error) => return crate::api_response::map_service_error(ctx, error),
@@ -753,10 +756,13 @@ async fn retrieve_promotion_offer(
     axum::extract::Path(offer_id): axum::extract::Path<String>,
 ) -> Response {
     let ctx = request_context.as_ref().map(|ext| &ext.0);
-    let subject = catalog_runtime_subject(ctx);
+    let subject = match catalog_runtime_subject(ctx) {
+        Ok(subject) => subject,
+        Err(message) => return crate::api_response::internal_error(ctx, message),
+    };
     let query = match PromotionOfferCatalogQuery::new(
         &subject.tenant_id,
-        subject.organization_id.as_deref(),
+        Some(subject.organization_id.as_str()),
     ) {
         Ok(query) => query,
         Err(error) => return crate::api_response::map_service_error(ctx, error),
@@ -783,7 +789,10 @@ async fn retrieve_promotion_campaign(
     axum::extract::Path(campaign_id): axum::extract::Path<String>,
 ) -> Response {
     let ctx = request_context.as_ref().map(|ext| &ext.0);
-    let subject = catalog_runtime_subject(ctx);
+    let subject = match catalog_runtime_subject(ctx) {
+        Ok(subject) => subject,
+        Err(message) => return crate::api_response::internal_error(ctx, message),
+    };
     let viewer_user_id = if subject.user_id.trim().is_empty() {
         None
     } else {
@@ -791,7 +800,7 @@ async fn retrieve_promotion_campaign(
     };
     let query = match PromotionCampaignCatalogQuery::new(
         &subject.tenant_id,
-        subject.organization_id.as_deref(),
+        Some(subject.organization_id.as_str()),
         viewer_user_id,
     ) {
         Ok(query) => query,
@@ -839,7 +848,7 @@ async fn fetch_promotion_user_coupon_wallet(
     };
     let query = match PromotionUserCouponListQuery::new(
         &subject.tenant_id,
-        subject.organization_id.as_deref(),
+        Some(subject.organization_id.as_str()),
         &subject.user_id,
         query.status.as_deref(),
     ) {
@@ -1200,7 +1209,7 @@ async fn fetch_my_member_cards(
     };
     let query = match MemberCardListQuery::new(
         &subject.tenant_id,
-        subject.organization_id.as_deref(),
+        Some(subject.organization_id.as_str()),
         &subject.user_id,
     ) {
         Ok(query) => query,
@@ -1229,7 +1238,7 @@ async fn retrieve_member_card(
     };
     let query = match RetrieveMemberCardQuery::new(
         &subject.tenant_id,
-        subject.organization_id.as_deref(),
+        Some(subject.organization_id.as_str()),
         &subject.user_id,
         &card_id,
     ) {
@@ -1271,7 +1280,7 @@ async fn consume_member_card(
     };
     let command = match ConsumeMemberCardCommand::new(
         &subject.tenant_id,
-        subject.organization_id.as_deref(),
+        Some(subject.organization_id.as_str()),
         &subject.user_id,
         &card_id,
         amount,

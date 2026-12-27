@@ -1,4 +1,4 @@
-//! Coupon-centre operating report: windowed counts, money per currency, and the
+﻿//! Coupon-centre operating report: windowed counts, money per currency, and the
 //! top offers of the window.
 //!
 //! The legacy overview returns eight lifetime counters. An operating review needs
@@ -6,16 +6,16 @@
 //! offer", so this module runs three focused, indexable read queries in one
 //! read-only transaction:
 //!
-//! 1. [`counts_sql`] — nine windowed counters, one scan per source table.
-//! 2. [`money_sql`] — discount money and budget snapshot, grouped by currency.
-//! 3. [`top_offers_sql`] — the five offers with the most windowed redemptions.
+//! 1. [`counts_sql`] 鈥?nine windowed counters, one scan per source table.
+//! 2. [`money_sql`] 鈥?discount money and budget snapshot, grouped by currency.
+//! 3. [`top_offers_sql`] 鈥?the five offers with the most windowed redemptions.
 //!
 //! Rules shared by all three:
 //!
 //! * the window predicate is the SQL instant expression from
 //!   [`crate::timestamps::instant`], with inclusive bounds
 //!   (`>= $from AND <= $to`), so a stored `TEXT` timestamp is never compared as
-//!   text — a `'2026-11-10T09:12:00.000Z'` value must not be dropped just
+//!   text 鈥?a `'2026-11-10T09:12:00.000Z'` value must not be dropped just
 //!   because `'T'` sorts after `' '`;
 //! * tenant/organization filtering keeps the exact admin-list semantics
 //!   (`tenant_id = $1 AND organization_id = $2` on raw columns, so the existing
@@ -157,8 +157,8 @@ pub(crate) fn money_sql() -> String {
 /// The five offers with the most wallet coupons redeemed inside the window.
 ///
 /// Tie-break: settled discount amount descending, then offer id ascending, so
-/// the page is deterministic. Each offer reports one currency — the currency of
-/// its largest settled amount (tie broken by currency code) — and only that
+/// the page is deterministic. Each offer reports one currency 鈥?the currency of
+/// its largest settled amount (tie broken by currency code) 鈥?and only that
 /// currency's settled amount, so the row's money and its currency always agree.
 /// An offer with no settled application falls back to its current offer
 /// version's currency.
@@ -201,7 +201,9 @@ pub(crate) fn top_offers_sql() -> String {
         JOIN promotion_offer o ON o.tenant_id = $1 AND o.organization_id = $2 AND o.id = r.offer_id
         LEFT JOIN dominant d ON d.offer_id = r.offer_id AND d.currency_rank = 1
         LEFT JOIN promotion_offer_version v
-               ON v.tenant_id = o.tenant_id AND v.id = o.current_offer_version_id
+               ON v.tenant_id = o.tenant_id
+              AND v.organization_id = o.organization_id
+              AND v.id = o.current_offer_version_id
         ORDER BY r.redeemed DESC, COALESCE(d.settled_minor, 0) DESC, o.id ASC
         LIMIT $5
         "#,

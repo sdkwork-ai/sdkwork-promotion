@@ -1,4 +1,4 @@
-//! Pool administration with explicit targets and exact-match filters.
+﻿//! Pool administration with explicit targets and exact-match filters.
 use sdkwork_commerce_promotion_service::{
     PromotionAdminListQuery, PromotionAdminPage, PromotionAdminScope, PromotionCodeBatchItem,
     PromotionCodeBulkInput, PromotionCodeBulkItem, PromotionCodeBulkOutcome, PromotionCodeItem,

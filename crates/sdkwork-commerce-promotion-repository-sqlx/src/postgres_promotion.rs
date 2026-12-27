@@ -1,4 +1,4 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+﻿use std::time::{SystemTime, UNIX_EPOCH};
 
 use sdkwork_commerce_promotion_service::{
     ApplyPromotionDiscountCommand, ClaimPromotionUserCouponCommand, ConsumeMemberCardCommand,
@@ -53,15 +53,16 @@ enum DiscountOrderSettlement {
 async fn ensure_coupon_redemption_rate_limit(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: &str,
-    organization_id: Option<&str>,
+    organization_id: &str,
     owner_user_id: &str,
 ) -> Result<(), CommerceServiceError> {
+    let organization_id = require_organization_scope(Some(organization_id))?;
     let sql = format!(
         r#"
         SELECT COUNT(1)
         FROM promotion_code_redemption_attempt
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+          AND organization_id = CAST($2 AS TEXT)
           AND subject_type = $3
           AND subject_id = CAST($4 AS TEXT)
           AND outcome = 'failed'
@@ -85,18 +86,28 @@ async fn ensure_coupon_redemption_rate_limit(
     }
     Ok(())
 }
-/// Platform sentinel for a subject that carries no organization.
+/// Canonical tenant-global organization sentinel.
 ///
-/// Every `organization_id` column is `TEXT NOT NULL DEFAULT '0'`
-/// (`database/migrations/postgres/0001_organization_id_not_null.up.sql`), so a
-/// write must never bind SQL `NULL` into it. The read predicates keep the same
-/// sentinel rule (`organization_id = '0' AND $2 IS NULL`), which makes `'0'`
-/// the one value that represents "platform scope" on both sides.
-const PLATFORM_ORGANIZATION_ID: &str = "0";
+/// The login scope is resolved once at the request boundary: a `TENANT` login
+/// binds `"0"` and an `ORGANIZATION` login binds its positive organization id.
+/// A missing or blank scope is a defect and fails closed; it is never mapped to
+/// the tenant-global sentinel.
+pub(crate) const PLATFORM_ORGANIZATION_ID: &str = "0";
 
-/// Binds an optional organization to a NOT NULL `organization_id` column.
-pub(crate) fn organization_binding(value: Option<&str>) -> &str {
-    value.unwrap_or(PLATFORM_ORGANIZATION_ID)
+/// Requires an already-resolved, non-blank organization scope for SQL binding.
+///
+/// Every promotion read, write, lock, join, and idempotency key uses exact
+/// owner equality against this concrete value.
+pub(crate) fn require_organization_scope(
+    value: Option<&str>,
+) -> Result<&str, CommerceServiceError> {
+    let value = value.map(str::trim).unwrap_or_default();
+    if value.is_empty() {
+        return Err(CommerceServiceError::validation(
+            "organization scope is required for promotion operations",
+        ));
+    }
+    Ok(value)
 }
 
 #[derive(Debug, Clone)]
@@ -252,20 +263,6 @@ fn parse_scope_json_list(
     })
 }
 
-/// SQL predicate: may the current organization see/claim this offer?
-///
-/// `organization_param` is a bound SQL placeholder holding the already
-/// normalized organization binding (`'0'` for tenant-level callers).
-fn offer_visible_to_organization_sql(offer_alias: &str, organization_param: &str) -> String {
-    let scope = format!("UPPER(COALESCE({offer_alias}.redemption_scope, 'GLOBAL'))");
-    let organizations = format!(
-        "COALESCE(NULLIF({offer_alias}.redemption_organization_ids_json, ''), '[]')::jsonb"
-    );
-    format!(
-        "({scope} = 'GLOBAL' OR ({scope} = 'CURRENT_ORGANIZATION' AND {offer_alias}.organization_id = CAST({organization_param} AS TEXT)) OR ({scope} = 'SPECIFIED_ORGANIZATIONS' AND {organizations} ? CAST({organization_param} AS TEXT)))"
-    )
-}
-
 #[derive(Debug, Clone)]
 struct PointsAccount {
     id: String,
@@ -287,7 +284,7 @@ impl PostgresCommercePromotionStore {
     /// A rejected preview records a failure attempt through the same evidence
     /// ledger the redemption uses (see [`crate::redemption_attempt`]): support
     /// needs to see what a customer typed before it ever became a redemption.
-    /// That costs no extra transaction — the preview already owns and releases
+    /// That costs no extra transaction 鈥?the preview already owns and releases
     /// its own read-only transaction, and the evidence row is a single
     /// auto-commit insert after it is gone.
     pub async fn preview_promotion_code(
@@ -329,7 +326,7 @@ impl PostgresCommercePromotionStore {
         ensure_coupon_redemption_rate_limit(
             &mut tx,
             &command.tenant_id,
-            command.organization_id.as_deref(),
+            command.organization_id.as_str(),
             &command.owner_user_id,
         )
         .await?;
@@ -358,8 +355,8 @@ impl PostgresCommercePromotionStore {
     /// A rejection records a failure attempt through the same evidence ledger
     /// the redemption uses (see [`crate::redemption_attempt`]), exactly like
     /// [`Self::preview_promotion_code`]. The order checkout previews before it
-    /// creates an order, so without this the app's most common rejection —
-    /// "the customer typed a code and got a 409" — would leave no trace in the
+    /// creates an order, so without this the app's most common rejection 鈥?
+    /// "the customer typed a code and got a 409" 鈥?would leave no trace in the
     /// ledger at all, and support could not answer why the redemption failed.
     /// The evidence row is written on its own pooled connection after the
     /// preview transaction is gone, so it survives the rollback that discards
@@ -401,7 +398,7 @@ impl PostgresCommercePromotionStore {
         ensure_coupon_redemption_rate_limit(
             &mut tx,
             &command.tenant_id,
-            command.organization_id.as_deref(),
+            command.organization_id.as_str(),
             &command.owner_user_id,
         )
         .await?;
@@ -464,11 +461,16 @@ impl PostgresCommercePromotionStore {
                    COALESCE(NULLIF(BTRIM(v.currency_code), ''), 'CNY') AS currency_code,
                    v.rule_json AS rule_json
             FROM promotion_user_coupon c
-            LEFT JOIN promotion_code pc ON pc.tenant_id = c.tenant_id AND pc.id = c.code_id
+            LEFT JOIN promotion_code pc
+              ON pc.tenant_id = c.tenant_id
+             AND pc.organization_id = c.organization_id
+             AND pc.id = c.code_id
             JOIN promotion_offer_version v
-              ON v.tenant_id = c.tenant_id AND v.id = c.offer_version_id
+              ON v.tenant_id = c.tenant_id
+             AND v.organization_id = c.organization_id
+             AND v.id = c.offer_version_id
             WHERE c.tenant_id = $1
-              AND ((c.organization_id = $2) OR (c.organization_id = '0' AND $2 IS NULL))
+              AND c.organization_id = CAST($2 AS TEXT)
               AND (
                   c.id = $3
                   OR (
@@ -484,7 +486,7 @@ impl PostgresCommercePromotionStore {
             "#,
         )
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(command.organization_id.as_str())
         .bind(&request_coupon_id)
         .bind(USER_SUBJECT_TYPE)
         .bind(&command.owner_user_id)
@@ -515,7 +517,7 @@ impl PostgresCommercePromotionStore {
         ensure_coupon_redemption_rate_limit(
             &mut tx,
             &command.tenant_id,
-            command.organization_id.as_deref(),
+            command.organization_id.as_str(),
             &command.owner_user_id,
         )
         .await?;
@@ -560,7 +562,14 @@ impl PostgresCommercePromotionStore {
             &now,
         )
         .await?;
-        update_promotion_counters(&mut tx, &promotion, &now).await?;
+        update_promotion_counters(
+            &mut tx,
+            &command.tenant_id,
+            &command.organization_id,
+            &promotion,
+            &now,
+        )
+        .await?;
         // Order-path redemptions must appear in the same attempt ledger as the
         // direct redemption path; support otherwise sees only order rows and
         // cannot answer "which code produced which grant".
@@ -587,7 +596,7 @@ impl PostgresCommercePromotionStore {
             &mut tx,
             &RedemptionAttemptRecord {
                 tenant_id: &command.tenant_id,
-                organization_id: organization_binding(command.organization_id.as_deref()),
+                organization_id: command.organization_id.as_str(),
                 code_id: if promotion.code_id.is_empty() {
                     None
                 } else {
@@ -677,27 +686,28 @@ fn user_coupon_benefit_display(
             FROM promotion_user_coupon c
             JOIN promotion_offer_version v
               ON v.tenant_id = c.tenant_id
+             AND v.organization_id = c.organization_id
              AND v.id = c.offer_version_id
             JOIN promotion_offer o
               ON o.tenant_id = c.tenant_id
+             AND o.organization_id = c.organization_id
              AND o.id = c.offer_id
             LEFT JOIN promotion_discount_application a
               ON a.tenant_id = c.tenant_id
+             AND a.organization_id = c.organization_id
              AND a.user_coupon_id = c.id
              AND a.subject_type = c.subject_type
              AND a.subject_id = c.subject_id
             WHERE c.tenant_id = CAST($1 AS TEXT)
-              AND {scope}
+              AND c.organization_id = CAST($2 AS TEXT)
               AND c.subject_type = $3
               AND c.subject_id = CAST($4 AS TEXT)
               AND ($5 IS NULL OR c.status = $5)
             ORDER BY COALESCE(a.applied_at, c.redeemed_at, c.claimed_at, c.created_at) DESC NULLS LAST, c.id DESC
             "#,
-            scope = offer_visible_to_organization_sql("o", "$2"),
-        );
         let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(&query.tenant_id)
-            .bind(organization_binding(query.organization_id.as_deref()))
+            .bind(query.organization_id.as_str())
             .bind(USER_SUBJECT_TYPE)
             .bind(&query.owner_user_id)
             .bind(query.status.as_deref())
@@ -758,7 +768,9 @@ fn user_coupon_benefit_display(
                    CAST(s.claim_ends_at AS TEXT) AS claim_ends_at
             FROM promotion_offer o
             JOIN promotion_offer_version v
-              ON v.tenant_id = o.tenant_id AND v.id = o.current_offer_version_id
+              ON v.tenant_id = o.tenant_id
+             AND v.organization_id = o.organization_id
+             AND v.id = o.current_offer_version_id
             LEFT JOIN LATERAL (
                 SELECT CAST(SUM(COALESCE(st.total_quantity, 0)) AS BIGINT) AS total_quantity,
                        CAST(SUM(COALESCE(st.available_quantity, 0)) AS BIGINT) AS available_quantity,
@@ -767,13 +779,14 @@ fn user_coupon_benefit_display(
                        MAX(st.claim_ends_at) AS claim_ends_at
                 FROM promotion_coupon_stock st
                 WHERE st.tenant_id = o.tenant_id
+                  AND st.organization_id = o.organization_id
                   AND st.offer_id = o.id
                   AND st.status = 'active'
                   AND ({claim_started})
                   AND ({claim_not_ended})
             ) s ON TRUE
             WHERE o.tenant_id = CAST($1 AS TEXT)
-              AND {scope}
+              AND o.organization_id = CAST($2 AS TEXT)
               AND o.deleted_at IS NULL
               AND o.status = 'active'
               AND ({offer_started})
@@ -785,11 +798,10 @@ fn user_coupon_benefit_display(
             claim_not_ended = timestamps::window_not_ended("st.claim_ends_at"),
             offer_started = timestamps::window_started("o.starts_at"),
             offer_not_ended = timestamps::window_not_ended("o.ends_at"),
-            scope = offer_visible_to_organization_sql("o", "$2"),
         );
         let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(&query.tenant_id)
-            .bind(organization_binding(query.organization_id.as_deref()))
+            .bind(query.organization_id.as_str())
             .fetch_all(&self.pool)
             .await
             .map_err(|error| store_error("failed to list claimable promotion offers", error))?;
@@ -840,7 +852,7 @@ fn user_coupon_benefit_display(
         if campaign_id.is_empty() {
             return Ok(None);
         }
-        let organization_id = organization_binding(query.organization_id.as_deref());
+        let organization_id = query.organization_id.as_str();
         // `draft`, `archived`, and `cancelled` campaigns are admin-only working
         // states; a public landing page must never expose them. Scheduled and
         // ended campaigns stay readable so a printed QR code keeps explaining
@@ -859,11 +871,13 @@ fn user_coupon_benefit_display(
             FROM promotion_campaign
             WHERE id = CAST($1 AS TEXT)
               AND tenant_id = CAST($2 AS TEXT)
+              AND organization_id = CAST($3 AS TEXT)
               AND status NOT IN ('draft', 'archived', 'cancelled')
             "#,
         )
         .bind(campaign_id)
         .bind(&query.tenant_id)
+        .bind(organization_id)
         .fetch_optional(&self.pool)
         .await
         .map_err(|error| store_error("failed to load promotion campaign", error))?;
@@ -895,7 +909,9 @@ fn user_coupon_benefit_display(
                    ({claim_not_ended}) AS claim_not_ended
             FROM promotion_offer o
             JOIN promotion_offer_version v
-              ON v.tenant_id = o.tenant_id AND v.id = o.current_offer_version_id
+              ON v.tenant_id = o.tenant_id
+             AND v.organization_id = o.organization_id
+             AND v.id = o.current_offer_version_id
             LEFT JOIN LATERAL (
                 SELECT CAST(SUM(COALESCE(st.total_quantity, 0)) AS BIGINT) AS total_quantity,
                        CAST(SUM(COALESCE(st.available_quantity, 0)) AS BIGINT) AS available_quantity,
@@ -904,11 +920,12 @@ fn user_coupon_benefit_display(
                        MAX(st.claim_ends_at) AS claim_ends_at
                 FROM promotion_coupon_stock st
                 WHERE st.tenant_id = o.tenant_id
+                  AND st.organization_id = o.organization_id
                   AND st.offer_id = o.id
                   AND st.status = 'active'
             ) s ON TRUE
             WHERE o.tenant_id = CAST($1 AS TEXT)
-              AND {scope}
+              AND o.organization_id = CAST($2 AS TEXT)
               AND o.campaign_id = CAST($3 AS TEXT)
               AND o.deleted_at IS NULL
               -- Only published offers are public: a draft or disabled offer is an
@@ -920,7 +937,6 @@ fn user_coupon_benefit_display(
             offer_not_ended = window_not_ended("o.ends_at"),
             claim_started = window_started("s.claim_starts_at"),
             claim_not_ended = window_not_ended("s.claim_ends_at"),
-            scope = offer_visible_to_organization_sql("o", "$2"),
         );
         let offer_rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(&query.tenant_id)
@@ -937,6 +953,7 @@ fn user_coupon_benefit_display(
                     SELECT DISTINCT uc.offer_id AS offer_id
                     FROM promotion_user_coupon uc
                     WHERE uc.tenant_id = CAST($1 AS TEXT)
+                      AND uc.organization_id = CAST($2 AS TEXT)
                       AND uc.subject_type = $3
                       AND uc.subject_id = CAST($4 AS TEXT)
                       AND uc.status NOT IN ('disabled', 'expired')
@@ -944,6 +961,7 @@ fn user_coupon_benefit_display(
                           SELECT o.id
                           FROM promotion_offer o
                           WHERE o.tenant_id = uc.tenant_id
+                            AND o.organization_id = uc.organization_id
                             AND o.campaign_id = CAST($5 AS TEXT)
                       )
                     "#,
@@ -1054,7 +1072,7 @@ fn user_coupon_benefit_display(
                    CAST(COALESCE(SUM(CAST(granted_amount AS NUMERIC)), 0) AS TEXT) AS total_amount
             FROM promotion_code_redemption_attempt
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id = CAST($2 AS TEXT)
               AND outcome = 'succeeded'
               AND benefit_kind IS NOT NULL
               AND granted_amount IS NOT NULL
@@ -1067,7 +1085,7 @@ fn user_coupon_benefit_display(
         );
         let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
             .bind(&query.tenant_id)
-            .bind(query.organization_id.as_deref())
+            .bind(query.organization_id.as_str())
             .bind(from_at)
             .bind(to_at)
             .fetch_all(&self.pool)
@@ -1125,19 +1143,16 @@ fn user_coupon_benefit_display(
         let tenant = tenant_id.trim().parse::<i64>().map_err(|_| {
             CommerceServiceError::validation("order discount settlement tenant must be numeric")
         })?;
-        let organization = organization_id
-            .unwrap_or("0")
-            .trim()
-            .parse::<i64>()
-            .map_err(|_| {
-                CommerceServiceError::validation(
-                    "order discount settlement organization must be numeric",
-                )
-            })?;
+        let organization_scope = require_organization_scope(organization_id)?;
+        let organization = organization_scope.parse::<i64>().map_err(|_| {
+            CommerceServiceError::validation(
+                "order discount settlement organization must be numeric",
+            )
+        })?;
         let scope = PromotionAdminScope::new(tenant, organization, "1")?;
         let pool = crate::promotion_admin::AdminPool::Postgres(self.pool.clone());
         let ids = self
-            .applied_discount_application_ids_for_order(tenant_id, organization_id, order_id)
+            .applied_discount_application_ids_for_order(tenant_id, organization_scope, order_id)
             .await?;
         let mut affected = 0usize;
         for application_id in ids {
@@ -1174,9 +1189,10 @@ fn user_coupon_benefit_display(
     async fn applied_discount_application_ids_for_order(
         &self,
         tenant_id: &str,
-        organization_id: Option<&str>,
+        organization_id: &str,
         order_id: &str,
     ) -> Result<Vec<String>, CommerceServiceError> {
+        let organization_id = require_organization_scope(Some(organization_id))?;
         let rows = sqlx::query(
             r#"
             SELECT id
@@ -1189,7 +1205,7 @@ fn user_coupon_benefit_display(
             "#,
         )
         .bind(tenant_id)
-        .bind(organization_binding(organization_id))
+        .bind(organization_id)
         .bind(order_id)
         .fetch_all(&self.pool)
         .await
@@ -1207,14 +1223,14 @@ fn user_coupon_benefit_display(
                    CAST(COALESCE(SUM(CASE WHEN status = 'active' THEN CAST(frozen_amount AS BIGINT) ELSE 0 END), 0) AS BIGINT) AS frozen_points
             FROM commerce_account
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id = CAST($2 AS TEXT)
               AND owner_user_id = CAST($3 AS TEXT)
               AND asset_type = $4
               AND currency_code = $5
             "#,
         )
         .bind(&query.tenant_id)
-        .bind(query.organization_id.as_deref())
+        .bind(query.organization_id.as_str())
         .bind(&query.owner_user_id)
         .bind(CommerceAccountAssetType::Points.as_str())
         .bind(POINTS_CURRENCY_CODE)
@@ -1242,14 +1258,14 @@ fn user_coupon_benefit_display(
                    CAST(created_at AS TEXT) AS created_at
             FROM commerce_account_ledger_entry
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id = CAST($2 AS TEXT)
               AND owner_user_id = CAST($3 AS TEXT)
               AND asset_type = $4
             ORDER BY created_at DESC NULLS LAST, id DESC
             "#,
         )
         .bind(&query.tenant_id)
-        .bind(query.organization_id.as_deref())
+        .bind(query.organization_id.as_str())
         .bind(&query.owner_user_id)
         .bind(CommerceAccountAssetType::Points.as_str())
         .fetch_all(&self.pool)
@@ -1318,14 +1334,14 @@ fn user_coupon_benefit_display(
                 })?;
                 return Ok(outcome);
             }
-            // 锁仍有效：另一个请求正在执行，拒绝并发抢占
+            // 閿佷粛鏈夋晥锛氬彟涓€涓姹傛鍦ㄦ墽琛岋紝鎷掔粷骞跺彂鎶㈠崰
             let locked_until = string_cell(&row, "locked_until");
             if !locked_until.is_empty() && locked_until > now {
                 return Err(CommerceServiceError::conflict(
                     "another promotion code redemption request is in progress for this idempotency key",
                 ));
             }
-            // 锁已过期：前序请求崩溃残留，抢占并继续执行
+            // 閿佸凡杩囨湡锛氬墠搴忚姹傚穿婧冩畫鐣欙紝鎶㈠崰骞剁户缁墽琛?
             refresh_redeem_idempotency_lock(&mut tx, command, &now).await?;
         } else {
             insert_redeem_idempotency_lock(&mut tx, command, &request_hash, &now).await?;
@@ -1334,7 +1350,7 @@ fn user_coupon_benefit_display(
         ensure_coupon_redemption_rate_limit(
             &mut tx,
             &command.tenant_id,
-            command.organization_id.as_deref(),
+            command.organization_id.as_str(),
             &command.owner_user_id,
         )
         .await?;
@@ -1368,7 +1384,14 @@ fn user_coupon_benefit_display(
             &now,
         )
         .await?;
-        update_promotion_counters(&mut tx, &promotion, &now).await?;
+        update_promotion_counters(
+            &mut tx,
+            &command.tenant_id,
+            &command.organization_id,
+            &promotion,
+            &now,
+        )
+        .await?;
 
         // Success evidence is written *inside* the redemption transaction: the
         // attempt and the redemption it describes commit or roll back together.
@@ -1384,7 +1407,7 @@ fn user_coupon_benefit_display(
             &mut tx,
             &RedemptionAttemptRecord {
                 tenant_id: &command.tenant_id,
-                organization_id: organization_binding(command.organization_id.as_deref()),
+                organization_id: command.organization_id.as_str(),
                 code_id: if promotion.code_id.is_empty() {
                     None
                 } else {
@@ -1471,14 +1494,14 @@ fn user_coupon_benefit_display(
                 })?;
                 return Ok(coupon);
             }
-            // 锁仍有效：另一个请求正在执行，拒绝并发抢占
+            // 閿佷粛鏈夋晥锛氬彟涓€涓姹傛鍦ㄦ墽琛岋紝鎷掔粷骞跺彂鎶㈠崰
             let locked_until = string_cell(&row, "locked_until");
             if !locked_until.is_empty() && locked_until > now {
                 return Err(CommerceServiceError::conflict(
                     "another promotion coupon claim request is in progress for this idempotency key",
                 ));
             }
-            // 锁已过期：前序请求崩溃残留，抢占并继续执行
+            // 閿佸凡杩囨湡锛氬墠搴忚姹傚穿婧冩畫鐣欙紝鎶㈠崰骞剁户缁墽琛?
             refresh_claim_idempotency_lock(&mut tx, &command, &now).await?;
         } else {
             insert_claim_idempotency_lock(&mut tx, &command, &request_hash, &now).await?;
@@ -1506,7 +1529,14 @@ fn user_coupon_benefit_display(
             &now,
         )
         .await?;
-        update_claim_promotion_counters(&mut tx, &promotion, &now).await?;
+        update_claim_promotion_counters(
+            &mut tx,
+            &command.tenant_id,
+            &command.organization_id,
+            &promotion,
+            &now,
+        )
+        .await?;
 
         let amount = stored_money_minor_units(&promotion.discount_value)?;
         let coupon_code = pool_code
@@ -1548,7 +1578,7 @@ fn user_coupon_benefit_display(
         })?;
         let now = current_timestamp_string();
 
-        // 幂等：同一请求键的消耗直接重放
+        // 骞傜瓑锛氬悓涓€璇锋眰閿殑娑堣€楃洿鎺ラ噸鏀?
         let consumption_id = member_card_consumption_id(&command);
         if let Some(replayed) = load_member_card_consumption_replay(&mut tx, &command, &consumption_id).await? {
             tx.commit().await.map_err(|error| {
@@ -1564,7 +1594,7 @@ fn user_coupon_benefit_display(
                    starts_at, expires_at, created_at, updated_at
             FROM promotion_member_card
             WHERE tenant_id = $1
-              AND ((organization_id = $2) OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id = CAST($2 AS TEXT)
               AND owner_user_id = $3
               AND id = $4
               AND status = 'active'
@@ -1572,7 +1602,7 @@ fn user_coupon_benefit_display(
             "#,
         )
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(command.organization_id.as_str())
         .bind(&command.owner_user_id)
         .bind(&command.card_id)
         .fetch_optional(&mut *tx)
@@ -1600,11 +1630,14 @@ fn user_coupon_benefit_display(
             r#"
             SELECT COALESCE(SUM(amount), 0)
             FROM promotion_member_card_consumption
-            WHERE tenant_id = $1 AND card_id = $2
+            WHERE tenant_id = $1
+              AND organization_id = CAST($2 AS TEXT)
+              AND card_id = $3
               AND CAST(occurred_at AS TIMESTAMP) >= date_trunc('day', CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
             "#,
         )
         .bind(&command.tenant_id)
+        .bind(&command.organization_id)
         .bind(&command.card_id)
         .fetch_one(&mut *tx)
         .await
@@ -1626,14 +1659,18 @@ fn user_coupon_benefit_display(
         let card_update = sqlx::query(
             r#"
             UPDATE promotion_member_card
-            SET total_used = total_used + $3, version = version + 1,
-                updated_at = $4
-            WHERE id = $1 AND tenant_id = $2 AND status = 'active'
-              AND total_used + $3 <= total_quota
+            SET total_used = total_used + $4, version = version + 1,
+                updated_at = $5
+            WHERE id = $1
+              AND tenant_id = $2
+              AND organization_id = CAST($3 AS TEXT)
+              AND status = 'active'
+              AND total_used + $4 <= total_quota
             "#,
         )
         .bind(&command.card_id)
         .bind(&command.tenant_id)
+        .bind(&command.organization_id)
         .bind(command.amount)
         .bind(&now)
         .execute(&mut *tx)
@@ -1660,7 +1697,7 @@ fn user_coupon_benefit_display(
         .bind(&consumption_id)
         .bind(&consumption_uuid)
         .bind(&command.tenant_id)
-        .bind(organization_binding(command.organization_id.as_deref()))
+        .bind(command.organization_id.as_str())
         .bind(&command.card_id)
         .bind(command.amount)
         .bind(balance_after)
@@ -1700,13 +1737,13 @@ fn user_coupon_benefit_display(
                    starts_at, expires_at, created_at, updated_at
             FROM promotion_member_card
             WHERE tenant_id = $1
-              AND ((organization_id = $2) OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id = CAST($2 AS TEXT)
               AND owner_user_id = $3
             ORDER BY created_at DESC
             "#,
         )
         .bind(&query.tenant_id)
-        .bind(query.organization_id.as_deref())
+        .bind(query.organization_id.as_str())
         .bind(&query.owner_user_id)
         .fetch_all(&self.pool)
         .await
@@ -1725,13 +1762,13 @@ fn user_coupon_benefit_display(
                    starts_at, expires_at, created_at, updated_at
             FROM promotion_member_card
             WHERE tenant_id = $1
-              AND ((organization_id = $2) OR (organization_id = '0' AND $2 IS NULL))
+              AND organization_id = CAST($2 AS TEXT)
               AND owner_user_id = $3
               AND id = $4
             "#,
         )
         .bind(&query.tenant_id)
-        .bind(query.organization_id.as_deref())
+        .bind(query.organization_id.as_str())
         .bind(&query.owner_user_id)
         .bind(&query.card_id)
         .fetch_optional(&self.pool)
@@ -1740,7 +1777,7 @@ fn user_coupon_benefit_display(
         row.map(map_member_card_row).transpose()
     }
 
-    /// 生命周期扫描：激活已到排期生效时间的会员卡（scheduled → active）。
+    /// 鐢熷懡鍛ㄦ湡鎵弿锛氭縺娲诲凡鍒版帓鏈熺敓鏁堟椂闂寸殑浼氬憳鍗★紙scheduled 鈫?active锛夈€?
     pub async fn activate_due_member_cards(&self) -> Result<i64, CommerceServiceError> {
         let mut tx = self.pool.begin().await.map_err(|error| {
             store_error("failed to begin member card activation", error)
@@ -1752,12 +1789,12 @@ fn user_coupon_benefit_display(
         Ok(activated)
     }
 
-    /// 生命周期扫描（advisory lock 保护，防多实例并发）：排期激活 + 到期过期。
+    /// 鐢熷懡鍛ㄦ湡鎵弿锛坅dvisory lock 淇濇姢锛岄槻澶氬疄渚嬪苟鍙戯級锛氭帓鏈熸縺娲?+ 鍒版湡杩囨湡銆?
     ///
     /// The lock is transaction-scoped (`pg_try_advisory_xact_lock`) and both
     /// sub-scans run on that same transaction, so PostgreSQL releases the lock
     /// on commit/rollback. An early `?` return therefore cannot leave the lock
-    /// held on a connection that returns to the pool — the previous
+    /// held on a connection that returns to the pool 鈥?the previous
     /// session-scoped `pg_try_advisory_lock` leaked it on the first scan error,
     /// after which every later sweep returned `skipped: true` forever.
     pub async fn run_member_card_lifecycle_sweep(&self) -> Result<MemberCardLifecycleSweepOutcome, CommerceServiceError> {
@@ -1770,7 +1807,7 @@ fn user_coupon_benefit_display(
             .await
             .map_err(|error| store_error("failed to acquire member card lifecycle sweep lock", error))?;
         if !locked {
-            // 另一实例正在执行本轮扫描
+            // 鍙︿竴瀹炰緥姝ｅ湪鎵ц鏈疆鎵弿
             tx.rollback().await.map_err(|error| {
                 store_error("failed to roll back skipped member card lifecycle sweep", error)
             })?;
@@ -1792,7 +1829,7 @@ fn user_coupon_benefit_display(
         })
     }
 
-    /// 生命周期扫描：过期到期的会员卡（active → expired）。
+    /// 鐢熷懡鍛ㄦ湡鎵弿锛氳繃鏈熷埌鏈熺殑浼氬憳鍗★紙active 鈫?expired锛夈€?
     pub async fn expire_due_member_cards(&self) -> Result<i64, CommerceServiceError> {
         let mut tx = self.pool.begin().await.map_err(|error| {
             store_error("failed to begin member card expiry", error)
@@ -1804,7 +1841,7 @@ fn user_coupon_benefit_display(
         Ok(expired)
     }
 
-    /// 券生命周期扫描：过期到期的钱包券（claimed/active/pending → expired）。
+    /// 鍒哥敓鍛藉懆鏈熸壂鎻忥細杩囨湡鍒版湡鐨勯挶鍖呭埜锛坈laimed/active/pending 鈫?expired锛夈€?
     ///
     /// Single `UPDATE`: the instant predicate is built by
     /// [`timestamps::instant`], so mixed text shapes cannot be compared as text.
@@ -1819,7 +1856,7 @@ fn user_coupon_benefit_display(
         Ok(expired)
     }
 
-    /// 券生命周期扫描：过期到期的未领取券码（active → expired）。
+    /// 鍒哥敓鍛藉懆鏈熸壂鎻忥細杩囨湡鍒版湡鐨勬湭棰嗗彇鍒哥爜锛坅ctive 鈫?expired锛夈€?
     ///
     /// A claimed code is never expired by this sweep: the wallet coupon it
     /// produced owns the remaining lifecycle. Single `UPDATE`, instant predicate.
@@ -1834,7 +1871,7 @@ fn user_coupon_benefit_display(
         Ok(expired)
     }
 
-    /// 券生命周期扫描（advisory lock 保护，防多实例并发）：过期的钱包券 + 券码。
+    /// 鍒哥敓鍛藉懆鏈熸壂鎻忥紙advisory lock 淇濇姢锛岄槻澶氬疄渚嬪苟鍙戯級锛氳繃鏈熺殑閽卞寘鍒?+ 鍒哥爜銆?
     ///
     /// The lock is transaction-scoped (`pg_try_advisory_xact_lock`) and both
     /// updates run on that same transaction, so PostgreSQL releases it on
@@ -1856,7 +1893,7 @@ fn user_coupon_benefit_display(
                 store_error("failed to acquire promotion lifecycle sweep lock", error)
             })?;
         if !locked {
-            // 另一实例正在执行本轮扫描
+            // 鍙︿竴瀹炰緥姝ｅ湪鎵ц鏈疆鎵弿
             tx.rollback().await.map_err(|error| {
                 store_error(
                     "failed to roll back skipped promotion lifecycle sweep",
@@ -1881,19 +1918,19 @@ fn user_coupon_benefit_display(
         })
     }
 
-    /// 过期预算预留扫描（settlement lifecycle）：把过期未结算的 `applied` 申请释放。
+    /// 杩囨湡棰勭畻棰勭暀鎵弿锛坰ettlement lifecycle锛夛細鎶婅繃鏈熸湭缁撶畻鐨?`applied` 鐢宠閲婃斁銆?
     ///
     /// Every `applied` discount application whose `reservation_expires_at` instant
     /// is in the past is released in one **set-based** pass: a single
     /// `UPDATE ... RETURNING` marks the rows and collects them, then one aggregate
-    /// budget restore (`reserved → available`), one bulk ledger insert and one
+    /// budget restore (`reserved 鈫?available`), one bulk ledger insert and one
     /// aggregated audit row. There is no per-row statement loop, so the pass costs
     /// a constant number of round trips regardless of how many reservations
     /// expired.
     ///
     /// The lock is transaction-scoped (`pg_try_advisory_xact_lock`) and uses its
-    /// own key, [`PROMOTION_BUDGET_RESERVATION_SWEEP_LOCK_KEY`] (`…430`), which is
-    /// distinct from the member-card key (`…410`) and the coupon key (`…420`):
+    /// own key, [`PROMOTION_BUDGET_RESERVATION_SWEEP_LOCK_KEY`] (`鈥?30`), which is
+    /// distinct from the member-card key (`鈥?10`) and the coupon key (`鈥?20`):
     /// all three sweeps must be able to run in the same tick, and a shared key
     /// would make one instance's sweep silently skip another's. When another
     /// instance holds the lock this pass reports `skipped: true` and changes
@@ -1965,14 +2002,14 @@ fn user_coupon_benefit_display(
                 })?;
                 return Ok(coupon);
             }
-            // 锁仍有效：另一个请求正在执行，拒绝并发抢占
+            // 閿佷粛鏈夋晥锛氬彟涓€涓姹傛鍦ㄦ墽琛岋紝鎷掔粷骞跺彂鎶㈠崰
             let locked_until = string_cell(&row, "locked_until");
             if !locked_until.is_empty() && locked_until > now {
                 return Err(CommerceServiceError::conflict(
                     "another promotion discount application request is in progress for this idempotency key",
                 ));
             }
-            // 锁已过期：前序请求崩溃残留，抢占并继续执行
+            // 閿佸凡杩囨湡锛氬墠搴忚姹傚穿婧冩畫鐣欙紝鎶㈠崰骞剁户缁墽琛?
             refresh_apply_idempotency_lock(&mut tx, &command, &now).await?;
         } else {
             insert_apply_idempotency_lock(&mut tx, &command, &request_hash, &now).await?;
@@ -1989,7 +2026,7 @@ fn user_coupon_benefit_display(
         ensure_audience_allowed(
             &mut tx,
             &command.tenant_id,
-            command.organization_id.as_deref(),
+            command.organization_id.as_str(),
             &command.owner_user_id,
             &coupon.audience_scope,
             Some(&command.order_id),
@@ -1997,7 +2034,7 @@ fn user_coupon_benefit_display(
         .await?;
         ensure_order_has_no_conflicting_application(&mut tx, &command, &coupon).await?;
         // The amount actually taken off the order comes from the pinned offer
-        // version's terms applied to the order total — never from the coupon's
+        // version's terms applied to the order total 鈥?never from the coupon's
         // face value, which for a percentage coupon is a percentage, not money.
         // The order total is already canonical minor units in the shared order
         // schema (`commerce_order_amount_breakdown.original_amount` is
@@ -2076,14 +2113,14 @@ fn user_coupon_benefit_display(
                 })?;
                 return Ok(coupon);
             }
-            // 锁仍有效：另一个请求正在执行，拒绝并发抢占
+            // 閿佷粛鏈夋晥锛氬彟涓€涓姹傛鍦ㄦ墽琛岋紝鎷掔粷骞跺彂鎶㈠崰
             let locked_until = string_cell(&row, "locked_until");
             if !locked_until.is_empty() && locked_until > now {
                 return Err(CommerceServiceError::conflict(
                     "another promotion discount reversal request is in progress for this idempotency key",
                 ));
             }
-            // 锁已过期：前序请求崩溃残留，抢占并继续执行
+            // 閿佸凡杩囨湡锛氬墠搴忚姹傚穿婧冩畫鐣欙紝鎶㈠崰骞剁户缁墽琛?
             refresh_reverse_idempotency_lock(&mut tx, &command, &now).await?;
         } else {
             insert_reverse_idempotency_lock(&mut tx, &command, &request_hash, &now).await?;
@@ -2117,18 +2154,18 @@ fn user_coupon_benefit_display(
             FROM promotion_discount_application a
             JOIN promotion_user_coupon c
               ON c.tenant_id = a.tenant_id
+             AND c.organization_id = a.organization_id
              AND c.id = a.user_coupon_id
             WHERE a.tenant_id = CAST($1 AS TEXT)
-              AND ((a.organization_id = CAST($2 AS TEXT)) OR (a.organization_id = '0' AND $3 IS NULL))
-              AND a.order_id = CAST($4 AS TEXT)
-              AND a.user_coupon_id = CAST($5 AS TEXT)
+              AND a.organization_id = CAST($2 AS TEXT)
+              AND a.order_id = CAST($3 AS TEXT)
+              AND a.user_coupon_id = CAST($4 AS TEXT)
               AND LOWER(COALESCE(a.status, '')) IN ('applied', 'settled')
             LIMIT 1
            "#,
         )
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
-        .bind(command.organization_id.as_deref())
+        .bind(command.organization_id.as_str())
         .bind(&command.order_id)
         .bind(&command.user_coupon_id)
         .fetch_optional(&self.pool)
@@ -2230,7 +2267,7 @@ fn apply_discount_request_hash(command: &ApplyPromotionDiscountCommand) -> Strin
     stable_storage_id(&[
         "apply-discount",
         &command.tenant_id,
-        command.organization_id.as_deref().unwrap_or("global"),
+        command.organization_id.as_str(),
         &command.owner_user_id,
         &command.order_id,
         &command.user_coupon_id,
@@ -2242,7 +2279,7 @@ fn reverse_discount_request_hash(command: &ReversePromotionDiscountCommand) -> S
     stable_storage_id(&[
         "reverse-discount",
         &command.tenant_id,
-        command.organization_id.as_deref().unwrap_or("global"),
+        command.organization_id.as_str(),
         &command.owner_user_id,
         &command.user_coupon_id,
         command.reason.as_deref().unwrap_or("none"),
@@ -2254,6 +2291,7 @@ fn discount_application_id(command: &ApplyPromotionDiscountCommand) -> String {
     stable_storage_id(&[
         "discount-application",
         &command.tenant_id,
+        &command.organization_id,
         &command.order_id,
         &command.user_coupon_id,
     ])
@@ -2263,6 +2301,7 @@ fn discount_application_no(command: &ApplyPromotionDiscountCommand) -> String {
     stable_storage_id(&[
         "discount-application-no",
         &command.tenant_id,
+        &command.organization_id,
         &command.request_no,
     ])
 }
@@ -2271,6 +2310,7 @@ fn apply_idempotency_id(command: &ApplyPromotionDiscountCommand) -> String {
     stable_storage_id(&[
         "apply-idempotency",
         &command.tenant_id,
+        &command.organization_id,
         &command.idempotency_key,
     ])
 }
@@ -2279,6 +2319,7 @@ fn reverse_idempotency_id(command: &ReversePromotionDiscountCommand) -> String {
     stable_storage_id(&[
         "reverse-idempotency",
         &command.tenant_id,
+        &command.organization_id,
         &command.idempotency_key,
     ])
 }
@@ -2291,12 +2332,16 @@ async fn load_apply_idempotency_row(
         r#"
         SELECT request_hash, response_json, status, locked_until
         FROM commerce_idempotency_key
-        WHERE tenant_id = $1 AND scope = $2 AND idempotency_key = $3
+        WHERE tenant_id = $1
+          AND organization_id = $2
+          AND scope = $3
+          AND idempotency_key = $4
         LIMIT 1
         FOR UPDATE
        "#,
     )
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(PROMOTION_DISCOUNT_APPLICATION_CREATE_SCOPE)
     .bind(&command.idempotency_key)
     .fetch_optional(&mut **tx)
@@ -2315,13 +2360,17 @@ async fn refresh_apply_idempotency_lock(
         r#"
         UPDATE commerce_idempotency_key
         SET status = 'locked', locked_until = $1, expires_at = $2, updated_at = $3
-        WHERE tenant_id = $4 AND scope = $5 AND idempotency_key = $6
+        WHERE tenant_id = $4
+          AND organization_id = $5
+          AND scope = $6
+          AND idempotency_key = $7
        "#,
     )
     .bind(&lock_expiry)
     .bind(&record_expiry)
     .bind(now)
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(PROMOTION_DISCOUNT_APPLICATION_CREATE_SCOPE)
     .bind(&command.idempotency_key)
     .execute(&mut **tx)
@@ -2349,7 +2398,7 @@ async fn insert_apply_idempotency_lock(
     )
     .bind(apply_idempotency_id(command))
     .bind(&command.tenant_id)
-    .bind(organization_binding(command.organization_id.as_deref()))
+    .bind(command.organization_id.as_str())
     .bind(PROMOTION_DISCOUNT_APPLICATION_CREATE_SCOPE)
     .bind(&command.idempotency_key)
     .bind(request_hash)
@@ -2381,12 +2430,16 @@ async fn complete_apply_idempotency(
         r#"
         UPDATE commerce_idempotency_key
         SET response_json = $1, status = 'completed', locked_until = NULL, updated_at = $2
-        WHERE tenant_id = $3 AND scope = $4 AND idempotency_key = $5
+        WHERE tenant_id = $3
+          AND organization_id = $4
+          AND scope = $5
+          AND idempotency_key = $6
        "#,
     )
     .bind(response_json)
     .bind(now)
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(PROMOTION_DISCOUNT_APPLICATION_CREATE_SCOPE)
     .bind(&command.idempotency_key)
     .execute(&mut **tx)
@@ -2403,12 +2456,16 @@ async fn load_reverse_idempotency_row(
         r#"
         SELECT request_hash, response_json, status, locked_until
         FROM commerce_idempotency_key
-        WHERE tenant_id = $1 AND scope = $2 AND idempotency_key = $3
+        WHERE tenant_id = $1
+          AND organization_id = $2
+          AND scope = $3
+          AND idempotency_key = $4
         LIMIT 1
         FOR UPDATE
        "#,
     )
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(PROMOTION_DISCOUNT_APPLICATION_REVERSAL_SCOPE)
     .bind(&command.idempotency_key)
     .fetch_optional(&mut **tx)
@@ -2427,13 +2484,17 @@ async fn refresh_reverse_idempotency_lock(
         r#"
         UPDATE commerce_idempotency_key
         SET status = 'locked', locked_until = $1, expires_at = $2, updated_at = $3
-        WHERE tenant_id = $4 AND scope = $5 AND idempotency_key = $6
+        WHERE tenant_id = $4
+          AND organization_id = $5
+          AND scope = $6
+          AND idempotency_key = $7
        "#,
     )
     .bind(&lock_expiry)
     .bind(&record_expiry)
     .bind(now)
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(PROMOTION_DISCOUNT_APPLICATION_REVERSAL_SCOPE)
     .bind(&command.idempotency_key)
     .execute(&mut **tx)
@@ -2461,7 +2522,7 @@ async fn insert_reverse_idempotency_lock(
     )
     .bind(reverse_idempotency_id(command))
     .bind(&command.tenant_id)
-    .bind(organization_binding(command.organization_id.as_deref()))
+    .bind(command.organization_id.as_str())
     .bind(PROMOTION_DISCOUNT_APPLICATION_REVERSAL_SCOPE)
     .bind(&command.idempotency_key)
     .bind(request_hash)
@@ -2493,12 +2554,16 @@ async fn complete_reverse_idempotency(
         r#"
         UPDATE commerce_idempotency_key
         SET response_json = $1, status = 'completed', locked_until = NULL, updated_at = $2
-        WHERE tenant_id = $3 AND scope = $4 AND idempotency_key = $5
+        WHERE tenant_id = $3
+          AND organization_id = $4
+          AND scope = $5
+          AND idempotency_key = $6
        "#,
     )
     .bind(response_json)
     .bind(now)
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(PROMOTION_DISCOUNT_APPLICATION_REVERSAL_SCOPE)
     .bind(&command.idempotency_key)
     .execute(&mut **tx)
@@ -2569,18 +2634,22 @@ async fn load_user_coupon_for_discount_apply(
         FROM promotion_user_coupon c
         JOIN promotion_offer_version v
           ON v.tenant_id = c.tenant_id
+         AND v.organization_id = c.organization_id
          AND v.id = c.offer_version_id
         JOIN promotion_offer o
           ON o.tenant_id = c.tenant_id
+         AND o.organization_id = c.organization_id
          AND o.id = c.offer_id
         LEFT JOIN promotion_budget_account b
           ON b.tenant_id = c.tenant_id
+         AND b.organization_id = c.organization_id
          AND b.stock_id = c.stock_id
         WHERE c.tenant_id = CAST($1 AS TEXT)
-          AND c.id = CAST($2 AS TEXT)
-          AND c.owner_user_id = CAST($3 AS TEXT)
-          AND c.subject_type = $4
-          AND c.subject_id = CAST($5 AS TEXT)
+          AND c.organization_id = CAST($2 AS TEXT)
+          AND c.id = CAST($3 AS TEXT)
+          AND c.owner_user_id = CAST($4 AS TEXT)
+          AND c.subject_type = $5
+          AND c.subject_id = CAST($6 AS TEXT)
           AND {valid_from}
           AND {valid_until}
         LIMIT 1
@@ -2591,17 +2660,18 @@ async fn load_user_coupon_for_discount_apply(
     );
     let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(&command.tenant_id)
-    .bind(&command.user_coupon_id)
-    .bind(&command.owner_user_id)
-    .bind(USER_SUBJECT_TYPE)
-    .bind(&command.owner_user_id)
+        .bind(&command.organization_id)
+        .bind(&command.user_coupon_id)
+        .bind(&command.owner_user_id)
+        .bind(USER_SUBJECT_TYPE)
+        .bind(&command.owner_user_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| store_error("failed to load user coupon for discount apply", error))?
     .ok_or_else(|| CommerceServiceError::not_found("user coupon was not found"))?;
     let scope = OfferRedemptionScope::from_row(&row);
     scope.ensure_redemption_allowed(
-        command.organization_id.as_deref(),
+        command.organization_id.as_str(),
         command.city_code.as_deref(),
     )?;
 
@@ -2649,23 +2719,28 @@ async fn load_user_coupon_for_discount_reverse(
         FROM promotion_user_coupon c
         JOIN promotion_offer_version v
           ON v.tenant_id = c.tenant_id
+         AND v.organization_id = c.organization_id
          AND v.id = c.offer_version_id
         JOIN promotion_offer o
           ON o.tenant_id = c.tenant_id
+         AND o.organization_id = c.organization_id
          AND o.id = c.offer_id
         LEFT JOIN promotion_discount_application a
           ON a.tenant_id = c.tenant_id
+         AND a.organization_id = c.organization_id
          AND a.user_coupon_id = c.id
          AND LOWER(COALESCE(a.status, '')) IN ('applied', 'settled')
         WHERE c.tenant_id = CAST($1 AS TEXT)
-          AND c.id = CAST($2 AS TEXT)
-          AND c.owner_user_id = CAST($3 AS TEXT)
-          AND c.subject_type = $4
-          AND c.subject_id = CAST($5 AS TEXT)
+          AND c.organization_id = CAST($2 AS TEXT)
+          AND c.id = CAST($3 AS TEXT)
+          AND c.owner_user_id = CAST($4 AS TEXT)
+          AND c.subject_type = $5
+          AND c.subject_id = CAST($6 AS TEXT)
         LIMIT 1
        "#,
     )
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(&command.user_coupon_id)
     .bind(&command.owner_user_id)
     .bind(USER_SUBJECT_TYPE)
@@ -2721,14 +2796,17 @@ async fn ensure_order_has_no_conflicting_application(
         FROM promotion_discount_application a
         LEFT JOIN promotion_offer o
           ON o.tenant_id = a.tenant_id
+         AND o.organization_id = a.organization_id
          AND o.id = a.offer_id
         WHERE a.tenant_id = CAST($1 AS TEXT)
-          AND a.order_id = CAST($2 AS TEXT)
+          AND a.organization_id = CAST($2 AS TEXT)
+          AND a.order_id = CAST($3 AS TEXT)
           AND LOWER(COALESCE(a.status, '')) IN ('applied', 'settled')
         LIMIT 1
         "#,
     )
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(&command.order_id)
     .fetch_optional(&mut **tx)
     .await
@@ -2818,15 +2896,16 @@ async fn load_order_for_discount_apply(
             SELECT original_amount, currency_code
             FROM commerce_order_amount_breakdown
             WHERE tenant_id = o.tenant_id
+              AND organization_id = o.organization_id
               AND order_id = o.id
               AND allocation_type = 'order_total'
             ORDER BY id
             LIMIT 1
         ) b ON TRUE
         WHERE o.tenant_id = CAST($1 AS TEXT)
-          AND ((o.organization_id = CAST($2 AS TEXT)) OR (o.organization_id = '0' AND $3 IS NULL))
-          AND o.id = CAST($4 AS TEXT)
-          AND o.owner_user_id = CAST($5 AS TEXT)
+          AND o.organization_id = CAST($2 AS TEXT)
+          AND o.id = CAST($3 AS TEXT)
+          AND o.owner_user_id = CAST($4 AS TEXT)
           AND LOWER(COALESCE(o.status, '')) IN (
               'draft', 'pending', 'pending_payment', 'unpaid', 'wait_pay'
           )
@@ -2834,8 +2913,7 @@ async fn load_order_for_discount_apply(
        "#,
     )
     .bind(&command.tenant_id)
-    .bind(command.organization_id.as_deref())
-    .bind(command.organization_id.as_deref())
+    .bind(&command.organization_id)
     .bind(&command.order_id)
     .bind(&command.owner_user_id)
     .fetch_optional(&mut **tx)
@@ -2912,8 +2990,8 @@ fn ensure_discount_currencies_match(
 /// exhausted". Reserving and recording the ledger row happen in the caller's
 /// transaction, so a failure anywhere rolls the reservation back.
 ///
-/// Returns `None` when the stock has no budget account — the historical shape
-/// that most coupons still use — which leaves apply unchanged.
+/// Returns `None` when the stock has no budget account 鈥?the historical shape
+/// that most coupons still use 鈥?which leaves apply unchanged.
 async fn reserve_coupon_budget(
     tx: &mut Transaction<'_, Postgres>,
     coupon: &DiscountApplyCoupon,
@@ -2935,6 +3013,7 @@ async fn reserve_coupon_budget(
             updated_at = $2
         WHERE id = $3
           AND tenant_id = $4
+          AND organization_id = CAST($5 AS TEXT)
           AND status = 'active'
           AND available_amount_minor >= $1
         RETURNING available_amount_minor, reserved_amount_minor, used_amount_minor, currency_code
@@ -2944,6 +3023,7 @@ async fn reserve_coupon_budget(
     .bind(now)
     .bind(account_id)
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| store_error("failed to reserve coupon budget", error))?
@@ -2996,7 +3076,7 @@ async fn insert_budget_reserve_ledger_entry(
     ]))
     .bind(sdkwork_utils_rust::uuid())
     .bind(&command.tenant_id)
-    .bind(organization_binding(command.organization_id.as_deref()))
+    .bind(command.organization_id.as_str())
     .bind(account_id)
     .bind(application_id)
     .bind(amount_minor)
@@ -3047,7 +3127,7 @@ async fn insert_discount_application(
     // default, so the apply insert must supply it.
     .bind(sdkwork_utils_rust::uuid())
     .bind(&command.tenant_id)
-    .bind(organization_binding(command.organization_id.as_deref()))
+    .bind(command.organization_id.as_str())
     .bind(discount_application_no(command))
     .bind(&coupon.offer_id)
     .bind(&coupon.offer_version_id)
@@ -3092,14 +3172,16 @@ async fn mark_user_coupon_applied(
         UPDATE promotion_user_coupon
         SET status = 'redeemed', redeemed_at = $1, updated_at = $2
         WHERE tenant_id = CAST($3 AS TEXT)
-          AND id = CAST($4 AS TEXT)
-          AND owner_user_id = CAST($5 AS TEXT)
+          AND organization_id = CAST($4 AS TEXT)
+          AND id = CAST($5 AS TEXT)
+          AND owner_user_id = CAST($6 AS TEXT)
           AND LOWER(COALESCE(status, '')) IN ('claimed', 'issued', 'active', 'pending', 'claimable')
        "#,
     )
     .bind(now)
     .bind(now)
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(&command.user_coupon_id)
     .bind(&command.owner_user_id)
     .execute(&mut **tx)
@@ -3132,7 +3214,7 @@ fn reverse_status_decision(status: &str) -> Result<(), &'static str> {
 
 /// Resolves the amount a reversal returns to the budget's available pool.
 ///
-/// The authoritative amount is the application's `reserve` ledger entry — the
+/// The authoritative amount is the application's `reserve` ledger entry 鈥?the
 /// same lookup the stale-reservation sweep performs (newest `reserve` row for
 /// the application). When no such row exists, the application's stored
 /// decimal-major `discount_amount` is converted with [`money_cents`], exactly as
@@ -3154,7 +3236,7 @@ fn reversal_release_amount_minor(
 /// caller's reversal transaction:
 ///
 /// 1. the application row is locked (`FOR UPDATE`) and its status is checked by
-///    [`reverse_status_decision`] — a terminal row stops here, before money
+///    [`reverse_status_decision`] 鈥?a terminal row stops here, before money
 ///    moves, so repeated reversals cannot double-release;
 /// 2. the status transition writes `rolled_back` / `rolled_back_at` and the
 ///    request `reason` into `rollback_reason`, guarded by the same status set,
@@ -3178,15 +3260,17 @@ async fn reverse_discount_application(
                request_no
         FROM promotion_discount_application
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND user_coupon_id = CAST($2 AS TEXT)
-          AND subject_type = $3
-          AND subject_id = CAST($4 AS TEXT)
+          AND organization_id = CAST($2 AS TEXT)
+          AND user_coupon_id = CAST($3 AS TEXT)
+          AND subject_type = $4
+          AND subject_id = CAST($5 AS TEXT)
         ORDER BY applied_at DESC
         LIMIT 1
         FOR UPDATE
        "#,
     )
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(&command.user_coupon_id)
     .bind(USER_SUBJECT_TYPE)
     .bind(&command.owner_user_id)
@@ -3214,6 +3298,7 @@ async fn reverse_discount_application(
             updated_at = $1
         WHERE id = $3
           AND tenant_id = CAST($4 AS TEXT)
+          AND organization_id = CAST($5 AS TEXT)
           AND LOWER(COALESCE(status, '')) IN ('applied', 'settled')
        "#,
     )
@@ -3221,6 +3306,7 @@ async fn reverse_discount_application(
     .bind(command.reason.as_deref())
     .bind(&application_id)
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to reverse promotion discount application", error))?
@@ -3235,7 +3321,13 @@ async fn reverse_discount_application(
     let Some(account_id) = optional_string_cell(&row, "budget_account_id") else {
         return Ok(());
     };
-    let ledger_amount = load_reverse_reserve_amount(tx, &command.tenant_id, &application_id).await?;
+    let ledger_amount = load_reverse_reserve_amount(
+        tx,
+        &command.tenant_id,
+        &command.organization_id,
+        &application_id,
+    )
+    .await?;
     let amount_minor =
         reversal_release_amount_minor(ledger_amount, &string_cell(&row, "discount_amount"))?;
     release_reversed_budget_reservation(
@@ -3259,6 +3351,7 @@ async fn reverse_discount_application(
 async fn load_reverse_reserve_amount(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: &str,
+    organization_id: &str,
     application_id: &str,
 ) -> Result<Option<i64>, CommerceServiceError> {
     sqlx::query_scalar(
@@ -3266,13 +3359,15 @@ async fn load_reverse_reserve_amount(
         SELECT amount_minor
         FROM promotion_budget_ledger_entry
         WHERE tenant_id = $1
-          AND application_id = $2
+          AND organization_id = CAST($2 AS TEXT)
+          AND application_id = $3
           AND direction = 'reserve'
         ORDER BY occurred_at DESC, id DESC
         LIMIT 1
        "#,
     )
     .bind(tenant_id)
+    .bind(organization_id)
     .bind(application_id)
     .fetch_optional(&mut **tx)
     .await
@@ -3308,6 +3403,7 @@ async fn release_reversed_budget_reservation(
             updated_at = $2
         WHERE id = $3
           AND tenant_id = $4
+          AND organization_id = CAST($5 AS TEXT)
           AND status = 'active'
           AND reserved_amount_minor >= $1
         RETURNING available_amount_minor, reserved_amount_minor, used_amount_minor, currency_code
@@ -3317,6 +3413,7 @@ async fn release_reversed_budget_reservation(
     .bind(now)
     .bind(account_id)
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| store_error("failed to release reversed coupon budget", error))?
@@ -3374,7 +3471,7 @@ async fn insert_reversal_release_ledger_entry(
     .bind(&ledger_id)
     .bind(sdkwork_utils_rust::uuid())
     .bind(&command.tenant_id)
-    .bind(organization_binding(command.organization_id.as_deref()))
+    .bind(command.organization_id.as_str())
     .bind(account_id)
     .bind(application_id)
     .bind(amount_minor)
@@ -3423,7 +3520,7 @@ async fn insert_reversal_release_audit_event(
     ]))
     .bind(sdkwork_utils_rust::uuid())
     .bind(&command.tenant_id)
-    .bind(organization_binding(command.organization_id.as_deref()))
+    .bind(command.organization_id.as_str())
     .bind(&command.owner_user_id)
     .bind(DISCOUNT_APPLICATION_RELEASE_AUDIT_ACTION)
     .bind(DISCOUNT_APPLICATION_AUDIT_AGGREGATE_TYPE)
@@ -3446,13 +3543,15 @@ async fn restore_user_coupon_after_reverse(
         UPDATE promotion_user_coupon
         SET status = 'claimed', redeemed_at = NULL, updated_at = $1
         WHERE tenant_id = CAST($2 AS TEXT)
-          AND id = CAST($3 AS TEXT)
-          AND owner_user_id = CAST($4 AS TEXT)
+          AND organization_id = CAST($3 AS TEXT)
+          AND id = CAST($4 AS TEXT)
+          AND owner_user_id = CAST($5 AS TEXT)
           AND LOWER(COALESCE(status, '')) = 'redeemed'
        "#,
     )
     .bind(now)
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(&command.user_coupon_id)
     .bind(&command.owner_user_id)
     .execute(&mut **tx)
@@ -3502,12 +3601,16 @@ async fn load_redeem_idempotency_row(
         r#"
         SELECT request_hash, response_json, status, locked_until
         FROM commerce_idempotency_key
-        WHERE tenant_id = $1 AND scope = $2 AND idempotency_key = $3
+        WHERE tenant_id = $1
+          AND organization_id = $2
+          AND scope = $3
+          AND idempotency_key = $4
         LIMIT 1
         FOR UPDATE
         "#,
     )
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(PROMOTION_CODE_REDEMPTION_SCOPE)
     .bind(&command.idempotency_key)
     .fetch_optional(&mut **tx)
@@ -3529,13 +3632,17 @@ async fn refresh_redeem_idempotency_lock(
             locked_until = $1,
             expires_at = $2,
             updated_at = $3
-        WHERE tenant_id = $4 AND scope = $5 AND idempotency_key = $6
+        WHERE tenant_id = $4
+          AND organization_id = $5
+          AND scope = $6
+          AND idempotency_key = $7
         "#,
     )
     .bind(&lock_expiry)
     .bind(&record_expiry)
     .bind(now)
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(PROMOTION_CODE_REDEMPTION_SCOPE)
     .bind(&command.idempotency_key)
     .execute(&mut **tx)
@@ -3563,7 +3670,7 @@ async fn insert_redeem_idempotency_lock(
     )
     .bind(redeem_idempotency_id(command))
     .bind(&command.tenant_id)
-    .bind(organization_binding(command.organization_id.as_deref()))
+    .bind(command.organization_id.as_str())
     .bind(PROMOTION_CODE_REDEMPTION_SCOPE)
     .bind(&command.idempotency_key)
     .bind(request_hash)
@@ -3604,12 +3711,16 @@ async fn complete_redeem_idempotency(
             status = 'completed',
             locked_until = NULL,
             updated_at = $2
-        WHERE tenant_id = $3 AND scope = $4 AND idempotency_key = $5
+        WHERE tenant_id = $3
+          AND organization_id = $4
+          AND scope = $5
+          AND idempotency_key = $6
         "#,
     )
     .bind(response_json)
     .bind(now)
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(PROMOTION_CODE_REDEMPTION_SCOPE)
     .bind(&command.idempotency_key)
     .execute(&mut **tx)
@@ -3673,9 +3784,9 @@ const REDEEM_BY_HASH_PREDICATE: &str = "pc.code_hash = CAST($3 AS TEXT)";
 /// Pre-phase-2 predicate, kept only for the documented fallback.
 ///
 /// It cannot use the hash index, so it must never be the first lookup. It runs
-/// only after the hash probe returned no row — a row created before the
+/// only after the hash probe returned no row 鈥?a row created before the
 /// backfill, restored from an older backup, or hashed by a different algorithm
-/// revision — and a hit is repaired in the same transaction so the next lookup
+/// revision 鈥?and a hit is repaired in the same transaction so the next lookup
 /// of that code is indexed again.
 const REDEEM_BY_NORMALIZED_CODE_PREDICATE: &str =
     "UPPER(BTRIM(pc.promotion_code)) = UPPER(BTRIM(CAST($3 AS TEXT)))";
@@ -3712,14 +3823,18 @@ fn redeem_load_sql(code_predicate: &str) -> String {
         FROM promotion_code pc
         JOIN promotion_coupon_stock s
           ON s.tenant_id = pc.tenant_id
+         AND s.organization_id = pc.organization_id
          AND s.id = pc.stock_id
         JOIN promotion_offer o
           ON o.tenant_id = pc.tenant_id
+         AND o.organization_id = pc.organization_id
          AND o.id = pc.offer_id
         JOIN promotion_offer_version v
           ON v.tenant_id = pc.tenant_id
+         AND v.organization_id = pc.organization_id
          AND v.id = s.offer_version_id
         WHERE pc.tenant_id = CAST($1 AS TEXT)
+          AND pc.organization_id = CAST($2 AS TEXT)
           AND {code_predicate}
           AND pc.status = 'active'
           AND s.status = 'active'
@@ -3732,11 +3847,7 @@ fn redeem_load_sql(code_predicate: &str) -> String {
           AND {stock_not_ended}
           AND {offer_started}
           AND {offer_not_ended}
-        ORDER BY CASE
-                     WHEN pc.organization_id = COALESCE(CAST($2 AS TEXT), '0') THEN 0
-                     ELSE 1
-                 END,
-                 pc.id ASC
+        ORDER BY pc.id ASC
         LIMIT 1
         FOR UPDATE OF pc, s
         "#,
@@ -3790,26 +3901,29 @@ async fn load_claimed_user_coupon_for_redeem(
                CAST(c.expires_at AS TEXT) AS expires_at
         FROM promotion_user_coupon c
         JOIN promotion_coupon_stock s
-          ON s.tenant_id = c.tenant_id AND s.id = c.stock_id
+          ON s.tenant_id = c.tenant_id
+         AND s.organization_id = c.organization_id
+         AND s.id = c.stock_id
         JOIN promotion_offer o
-          ON o.tenant_id = c.tenant_id AND o.id = c.offer_id
+          ON o.tenant_id = c.tenant_id
+         AND o.organization_id = c.organization_id
+         AND o.id = c.offer_id
         JOIN promotion_offer_version v
-          ON v.tenant_id = c.tenant_id AND v.id = c.offer_version_id
+          ON v.tenant_id = c.tenant_id
+         AND v.organization_id = c.organization_id
+         AND v.id = c.offer_version_id
         WHERE c.tenant_id = CAST($1 AS TEXT)
+          AND c.organization_id = CAST($2 AS TEXT)
           AND c.subject_type = $3
           AND c.subject_id = CAST($4 AS TEXT)
           AND UPPER(BTRIM(c.coupon_code)) = UPPER(BTRIM($5))
-        ORDER BY CASE
-                     WHEN c.organization_id = COALESCE(CAST($2 AS TEXT), '0') THEN 0
-                     ELSE 1
-                 END,
-                 c.created_at ASC, c.id ASC
+        ORDER BY c.created_at ASC, c.id ASC
         LIMIT 1
         FOR UPDATE OF c, s
         "#;
     let row = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(command.organization_id.as_str())
         .bind(USER_SUBJECT_TYPE)
         .bind(&command.owner_user_id)
         .bind(&command.code)
@@ -3887,7 +4001,7 @@ async fn load_promotion_for_redeem(
     let sql = redeem_load_sql(REDEEM_BY_HASH_PREDICATE);
     let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(command.organization_id.as_str())
         .bind(&identity.hash)
         .fetch_optional(&mut **tx)
         .await
@@ -3955,7 +4069,7 @@ fn is_expired_status(status: &str) -> bool {
 }
 
 fn unavailable_promotion_code_error(
-    current_organization_id: Option<&str>,
+    current_organization_id: &str,
     availability: Option<&PromotionCodeAvailability>,
 ) -> Result<CommerceServiceError, CommerceServiceError> {
     let Some(row) = availability else {
@@ -4046,24 +4160,23 @@ async fn diagnose_unavailable_promotion_code(
         FROM promotion_code pc
         LEFT JOIN promotion_coupon_stock s
           ON s.tenant_id = pc.tenant_id
+         AND s.organization_id = pc.organization_id
          AND s.id = pc.stock_id
         LEFT JOIN promotion_offer o
           ON o.tenant_id = pc.tenant_id
+         AND o.organization_id = pc.organization_id
          AND o.id = pc.offer_id
         LEFT JOIN promotion_offer_version v
           ON v.tenant_id = pc.tenant_id
+         AND v.organization_id = pc.organization_id
          AND v.id = s.offer_version_id
         WHERE pc.tenant_id = CAST($1 AS TEXT)
+          AND pc.organization_id = CAST($4 AS TEXT)
           AND (
               pc.code_hash = CAST($2 AS TEXT)
               OR UPPER(BTRIM(pc.promotion_code)) = UPPER(BTRIM(CAST($3 AS TEXT)))
           )
-        ORDER BY CASE
-                     WHEN pc.organization_id = COALESCE(CAST($4 AS TEXT), '0') THEN 0
-                     WHEN pc.organization_id = '0' THEN 1
-                     ELSE 2
-                 END,
-                 pc.id ASC
+        ORDER BY pc.id ASC
         LIMIT 1
         "#,
         code_started = window_started("pc.starts_at"),
@@ -4077,7 +4190,7 @@ async fn diagnose_unavailable_promotion_code(
         .bind(&command.tenant_id)
         .bind(&identity.hash)
         .bind(&command.code)
-        .bind(command.organization_id.as_deref())
+        .bind(command.organization_id.as_str())
         .fetch_optional(&mut **tx)
         .await
         .map_err(|error| store_error("failed to diagnose promotion code availability", error))?;
@@ -4098,7 +4211,7 @@ async fn diagnose_unavailable_promotion_code(
         offer_not_ended: boolean_cell(&row, "offer_not_ended"),
     });
     unavailable_promotion_code_error(
-        command.organization_id.as_deref(),
+        command.organization_id.as_str(),
         availability.as_ref(),
     )
 }
@@ -4119,7 +4232,7 @@ async fn load_promotion_for_redeem_by_normalized_code(
     let sql = redeem_load_sql(REDEEM_BY_NORMALIZED_CODE_PREDICATE);
     let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(&command.tenant_id)
-        .bind(command.organization_id.as_deref())
+        .bind(command.organization_id.as_str())
         .bind(&command.code)
         .fetch_optional(&mut **tx)
         .await
@@ -4137,6 +4250,7 @@ async fn load_promotion_for_redeem_by_normalized_code(
         SET code_hash = CAST($1 AS TEXT), code_last4 = CAST($2 AS TEXT)
         WHERE id = CAST($3 AS TEXT)
           AND tenant_id = CAST($4 AS TEXT)
+          AND organization_id = CAST($5 AS TEXT)
           AND code_hash IS DISTINCT FROM CAST($1 AS TEXT)
         "#,
     )
@@ -4144,6 +4258,7 @@ async fn load_promotion_for_redeem_by_normalized_code(
     .bind(&identity.last4)
     .bind(&code_id)
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to repair promotion code hash identity", error))?;
@@ -4182,11 +4297,12 @@ fn audience_scope_allows(scope: &str, prior_paid_order_count: i64) -> bool {
 async fn ensure_audience_allowed(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: &str,
-    organization_id: Option<&str>,
+    organization_id: &str,
     owner_user_id: &str,
     audience_scope: &str,
     exclude_order_id: Option<&str>,
 ) -> Result<(), CommerceServiceError> {
+    let organization_id = require_organization_scope(Some(organization_id))?;
     let scope = audience_scope.trim().to_ascii_uppercase();
     if scope.is_empty() || scope == "ALL" {
         return Ok(());
@@ -4211,8 +4327,8 @@ async fn ensure_audience_allowed(
         SELECT COUNT(1)
         FROM commerce_order o
         WHERE o.tenant_id = CAST($1 AS TEXT)
-          AND ((o.organization_id = CAST($2 AS TEXT)) OR (o.organization_id = '0' AND $3 IS NULL))
-          AND o.owner_user_id = CAST($4 AS TEXT)
+          AND o.organization_id = CAST($2 AS TEXT)
+          AND o.owner_user_id = CAST($3 AS TEXT)
           -- Only a payment that actually collected money makes a user
           -- "returning". The order domain also settles zero-amount orders
           -- (coupon redemptions, free listings) and records `paid_at` on them,
@@ -4225,15 +4341,15 @@ async fn ensure_audience_allowed(
               SELECT 1
               FROM commerce_order_amount_breakdown b
               WHERE b.tenant_id = o.tenant_id
+                AND b.organization_id = o.organization_id
                 AND b.order_id = o.id
                 AND b.allocation_type = 'order_total'
                 AND CAST(b.payable_amount AS NUMERIC) <= 0
           )
-          AND ($5 IS NULL OR o.id <> CAST($5 AS TEXT))
+          AND ($4 IS NULL OR o.id <> CAST($4 AS TEXT))
         "#,
     )
     .bind(tenant_id)
-    .bind(organization_id)
     .bind(organization_id)
     .bind(owner_user_id)
     .bind(exclude_order_id)
@@ -4257,7 +4373,7 @@ async fn ensure_promotion_can_be_redeemed(
     promotion
         .scope
         .ensure_redemption_allowed(
-            command.organization_id.as_deref(),
+            command.organization_id.as_str(),
             command.city_code.as_deref(),
         )?;
     let requires_stock_quantity = promotion_requires_stock_quantity(promotion);
@@ -4304,14 +4420,16 @@ async fn ensure_promotion_can_be_redeemed(
             SELECT COUNT(1)
             FROM promotion_user_coupon
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND subject_type = $2
-              AND subject_id = CAST($3 AS TEXT)
-              AND offer_id = $4
-              AND id <> CAST($5 AS TEXT)
+              AND organization_id = CAST($2 AS TEXT)
+              AND subject_type = $3
+              AND subject_id = CAST($4 AS TEXT)
+              AND offer_id = $5
+              AND id <> CAST($6 AS TEXT)
               AND LOWER(COALESCE(status, '')) NOT IN ('expired', 'disabled', 'voided', 'cancelled')
             "#,
         )
         .bind(&command.tenant_id)
+        .bind(&command.organization_id)
         .bind(USER_SUBJECT_TYPE)
         .bind(&command.owner_user_id)
         .bind(&promotion.offer_id)
@@ -4325,13 +4443,15 @@ async fn ensure_promotion_can_be_redeemed(
             SELECT COUNT(1)
             FROM promotion_user_coupon
             WHERE tenant_id = CAST($1 AS TEXT)
-              AND subject_type = $2
-              AND subject_id = CAST($3 AS TEXT)
-              AND code_id = $4
+              AND organization_id = CAST($2 AS TEXT)
+              AND subject_type = $3
+              AND subject_id = CAST($4 AS TEXT)
+              AND code_id = $5
               AND LOWER(COALESCE(status, '')) NOT IN ('expired', 'disabled', 'voided', 'cancelled')
             "#,
         )
         .bind(&command.tenant_id)
+        .bind(&command.organization_id)
         .bind(USER_SUBJECT_TYPE)
         .bind(&command.owner_user_id)
         .bind(&promotion.code_id)
@@ -4353,7 +4473,7 @@ async fn ensure_promotion_can_be_redeemed(
         ensure_audience_allowed(
             tx,
             &command.tenant_id,
-            command.organization_id.as_deref(),
+            command.organization_id.as_str(),
             &command.owner_user_id,
             &promotion.audience_scope,
             Some(&command.request_no),
@@ -4382,13 +4502,15 @@ async fn subject_already_redeemed_code(
         SELECT COUNT(1)
         FROM promotion_user_coupon
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND subject_type = $2
-          AND subject_id = CAST($3 AS TEXT)
-          AND code_id = $4
+          AND organization_id = CAST($2 AS TEXT)
+          AND subject_type = $3
+          AND subject_id = CAST($4 AS TEXT)
+          AND code_id = $5
           AND LOWER(COALESCE(status, '')) = 'redeemed'
         "#,
     )
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(USER_SUBJECT_TYPE)
     .bind(&command.owner_user_id)
     .bind(code_id)
@@ -4421,7 +4543,7 @@ async fn ensure_points_account(
     )
     .bind(&account_id)
     .bind(&command.tenant_id)
-    .bind(organization_binding(command.organization_id.as_deref()))
+    .bind(command.organization_id.as_str())
     .bind(&command.owner_user_id)
     .bind(CommerceAccountAssetType::Points.as_str())
     .bind(POINTS_CURRENCY_CODE)
@@ -4445,7 +4567,7 @@ async fn load_points_account(
         SELECT id, CAST(COALESCE(available_amount, '0') AS BIGINT) AS available_points
         FROM commerce_account
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+          AND organization_id = CAST($2 AS TEXT)
           AND owner_user_id = CAST($3 AS TEXT)
           AND asset_type = $4
           AND currency_code = $5
@@ -4456,7 +4578,7 @@ async fn load_points_account(
         "#,
     )
     .bind(&command.tenant_id)
-    .bind(command.organization_id.as_deref())
+    .bind(command.organization_id.as_str())
     .bind(&command.owner_user_id)
     .bind(CommerceAccountAssetType::Points.as_str())
     .bind(POINTS_CURRENCY_CODE)
@@ -4476,7 +4598,7 @@ fn valid_from_iso(now: &str) -> String {
     timestamps::server_form_to_iso(now).unwrap_or_else(timestamps::now_iso)
 }
 
-/// scheduled → active for member cards whose `starts_at` instant has arrived.
+/// scheduled 鈫?active for member cards whose `starts_at` instant has arrived.
 async fn activate_due_member_cards_in_tx(
     tx: &mut Transaction<'_, Postgres>,
 ) -> Result<i64, CommerceServiceError> {
@@ -4497,7 +4619,7 @@ async fn activate_due_member_cards_in_tx(
     Ok(result.rows_affected() as i64)
 }
 
-/// active → expired for member cards whose `expires_at` instant has passed.
+/// active 鈫?expired for member cards whose `expires_at` instant has passed.
 async fn expire_due_member_cards_in_tx(
     tx: &mut Transaction<'_, Postgres>,
 ) -> Result<i64, CommerceServiceError> {
@@ -4519,7 +4641,7 @@ async fn expire_due_member_cards_in_tx(
     Ok(result.rows_affected() as i64)
 }
 
-/// claimed/active/pending → expired for wallet coupons whose `expires_at`
+/// claimed/active/pending 鈫?expired for wallet coupons whose `expires_at`
 /// instant has passed.
 ///
 /// One statement over the whole table: the sweep is system-level (no tenant
@@ -4548,7 +4670,7 @@ async fn expire_due_user_coupons_in_tx(
     Ok(result.rows_affected() as i64)
 }
 
-/// active → expired for unused promotion codes whose `expires_at` instant has
+/// active 鈫?expired for unused promotion codes whose `expires_at` instant has
 /// passed.
 ///
 /// `COALESCE(claimed_quantity, 0) = 0` keeps a claimed code out of this sweep: its
@@ -4598,7 +4720,7 @@ async fn insert_user_coupon(
     .bind(coupon_id)
     .bind(format!("{coupon_id}-uuid"))
     .bind(&command.tenant_id)
-    .bind(organization_binding(command.organization_id.as_deref()))
+    .bind(command.organization_id.as_str())
     .bind(coupon_no(command))
     .bind(&promotion.stock_id)
     .bind(&promotion.code_id)
@@ -4640,8 +4762,9 @@ async fn mark_claimed_user_coupon_redeemed(
             updated_at = $1
         WHERE id = $3
           AND tenant_id = CAST($4 AS TEXT)
-          AND subject_type = $5
-          AND subject_id = CAST($6 AS TEXT)
+          AND organization_id = CAST($5 AS TEXT)
+          AND subject_type = $6
+          AND subject_id = CAST($7 AS TEXT)
           AND LOWER(COALESCE(status, '')) IN ('claimed', 'pending', 'active')
         "#,
     )
@@ -4649,6 +4772,7 @@ async fn mark_claimed_user_coupon_redeemed(
     .bind(&command.request_no)
     .bind(coupon_id)
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(USER_SUBJECT_TYPE)
     .bind(&command.owner_user_id)
     .execute(&mut **tx)
@@ -4683,18 +4807,19 @@ async fn insert_coupon_ledger_entry(
     sqlx::query(
         r#"
         INSERT INTO promotion_coupon_ledger_entry
-            (id, uuid, tenant_id, stock_id, user_coupon_id, offer_id,
+            (id, uuid, tenant_id, organization_id, stock_id, user_coupon_id, offer_id,
              subject_type, subject_id, direction, quantity_delta, balance_after, business_type,
              business_no, request_no, idempotency_key, source_type, source_id,
              trace_id, created_at)
         VALUES
-            ($1, $2, $3, $4, $5, $6, $7, $8, 'debit', $9, $10, 'redeem',
-             $11, $12, $13, $14, $15, '', $16)
+            ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'debit', $10, $11, 'redeem',
+             $12, $13, $14, $15, $16, '', $17)
         "#,
     )
     .bind(coupon_ledger_entry_id)
     .bind(format!("{coupon_ledger_entry_id}-uuid"))
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(&promotion.stock_id)
     .bind(coupon_id)
     .bind(&promotion.offer_id)
@@ -4716,9 +4841,12 @@ async fn insert_coupon_ledger_entry(
 
 async fn update_promotion_counters(
     tx: &mut Transaction<'_, Postgres>,
+    tenant_id: &str,
+    organization_id: &str,
     promotion: &RedeemPromotion,
     now: &str,
 ) -> Result<(), CommerceServiceError> {
+    let organization_id = require_organization_scope(Some(organization_id))?;
     let requires_stock_quantity = if promotion_requires_stock_quantity(promotion) {
         1_i64
     } else {
@@ -4735,11 +4863,15 @@ async fn update_promotion_counters(
             SET redeemed_quantity = COALESCE(redeemed_quantity, 0) + 1,
                 updated_at = $1
             WHERE id = $2
-              AND COALESCE(claimed_quantity, 0) = $3
+              AND tenant_id = CAST($3 AS TEXT)
+              AND organization_id = CAST($4 AS TEXT)
+              AND COALESCE(claimed_quantity, 0) = $5
             "#,
         )
         .bind(now)
         .bind(&promotion.stock_id)
+        .bind(tenant_id)
+        .bind(organization_id)
         .bind(promotion.stock_claimed_quantity)
         .execute(&mut **tx)
         .await
@@ -4756,15 +4888,19 @@ async fn update_promotion_counters(
                 redeemed_quantity = COALESCE(redeemed_quantity, 0) + 1,
                 updated_at = $2
             WHERE id = $3
+              AND tenant_id = CAST($4 AS TEXT)
+              AND organization_id = CAST($5 AS TEXT)
               AND status = 'active'
-              AND ($4 = 0 OR available_quantity > 0)
-              AND COALESCE(claimed_quantity, 0) = $5
-              AND ($6 IS NULL OR COALESCE(claimed_quantity, 0) < $7)
+              AND ($6 = 0 OR available_quantity > 0)
+              AND COALESCE(claimed_quantity, 0) = $7
+              AND ($8 IS NULL OR COALESCE(claimed_quantity, 0) < $9)
             "#,
         )
         .bind(requires_stock_quantity)
         .bind(now)
         .bind(&promotion.stock_id)
+        .bind(tenant_id)
+        .bind(organization_id)
         .bind(requires_stock_quantity)
         .bind(promotion.stock_claimed_quantity)
         .bind(promotion.total_quantity)
@@ -4788,13 +4924,17 @@ async fn update_promotion_counters(
         SET claimed_quantity = COALESCE(claimed_quantity, 0) + 1,
             updated_at = $1
         WHERE id = $2
+          AND tenant_id = CAST($3 AS TEXT)
+          AND organization_id = CAST($4 AS TEXT)
           AND status = 'active'
-          AND COALESCE(claimed_quantity, 0) = $3
-          AND ($4 <= 0 OR COALESCE(claimed_quantity, 0) < $5)
+          AND COALESCE(claimed_quantity, 0) = $5
+          AND ($6 <= 0 OR COALESCE(claimed_quantity, 0) < $7)
         "#,
     )
     .bind(now)
     .bind(&promotion.code_id)
+    .bind(tenant_id)
+    .bind(organization_id)
     .bind(promotion.code_claimed_quantity)
     .bind(promotion.code_max_claims)
     .bind(promotion.code_max_claims)
@@ -4811,11 +4951,14 @@ async fn update_promotion_counters(
 
 async fn update_account_points(
     tx: &mut Transaction<'_, Postgres>,
+    tenant_id: &str,
+    organization_id: &str,
     account_id: &str,
     current_available_points: i64,
     credited_points: i64,
     now: &str,
 ) -> Result<(), CommerceServiceError> {
+    let organization_id = require_organization_scope(Some(organization_id))?;
     let max_allowed_before_credit = i64::MAX
         .checked_sub(credited_points)
         .ok_or_else(|| CommerceServiceError::storage("promotion credit points overflow"))?;
@@ -4826,14 +4969,18 @@ async fn update_account_points(
             version = version + 1,
             updated_at = $2
         WHERE id = $3
+          AND tenant_id = CAST($4 AS TEXT)
+          AND organization_id = CAST($5 AS TEXT)
           AND COALESCE(available_amount, '') ~ '^[0-9]+$'
-          AND available_amount::bigint = $4
-          AND available_amount::bigint <= $5
+          AND available_amount::bigint = $6
+          AND available_amount::bigint <= $7
         "#,
     )
     .bind(credited_points)
     .bind(now)
     .bind(account_id)
+    .bind(tenant_id)
+    .bind(organization_id)
     .bind(current_available_points)
     .bind(max_allowed_before_credit)
     .execute(&mut **tx)
@@ -4868,7 +5015,7 @@ async fn insert_account_ledger(
     )
     .bind(ledger_entry_id(command))
     .bind(&command.tenant_id)
-    .bind(organization_binding(command.organization_id.as_deref()))
+    .bind(command.organization_id.as_str())
     .bind(account_id)
     .bind(&command.owner_user_id)
     .bind(CommerceAccountAssetType::Points.as_str())
@@ -4914,7 +5061,7 @@ async fn insert_redeem_billing_history(
     )
     .bind(format!("billing-history-{source_coupon_id}"))
     .bind(&command.tenant_id)
-    .bind(organization_binding(command.organization_id.as_deref()))
+    .bind(command.organization_id.as_str())
     .bind(&command.owner_user_id)
     .bind(format!("BH-{source_coupon_id}"))
     .bind(amount)
@@ -4939,13 +5086,17 @@ async fn load_claim_idempotency_row(
 
         SELECT request_hash, response_json, status, locked_until
         FROM commerce_idempotency_key
-        WHERE tenant_id = $1 AND scope = $2 AND idempotency_key = $3
+        WHERE tenant_id = $1
+          AND organization_id = $2
+          AND scope = $3
+          AND idempotency_key = $4
         LIMIT 1
         FOR UPDATE
 
 "#,
     )
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(PROMOTION_USER_COUPON_CLAIM_SCOPE)
     .bind(&command.idempotency_key)
     .fetch_optional(&mut **tx)
@@ -4965,7 +5116,10 @@ async fn refresh_claim_idempotency_lock(
 
         UPDATE commerce_idempotency_key
         SET status = 'locked', locked_until = $1, expires_at = $2, updated_at = $3
-        WHERE tenant_id = $4 AND scope = $5 AND idempotency_key = $6
+        WHERE tenant_id = $4
+          AND organization_id = $5
+          AND scope = $6
+          AND idempotency_key = $7
 
 "#,
     )
@@ -4973,6 +5127,7 @@ async fn refresh_claim_idempotency_lock(
     .bind(&record_expiry)
     .bind(now)
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(PROMOTION_USER_COUPON_CLAIM_SCOPE)
     .bind(&command.idempotency_key)
     .execute(&mut **tx)
@@ -5002,7 +5157,7 @@ async fn insert_claim_idempotency_lock(
     )
     .bind(claim_idempotency_id(command))
     .bind(&command.tenant_id)
-    .bind(organization_binding(command.organization_id.as_deref()))
+    .bind(command.organization_id.as_str())
     .bind(PROMOTION_USER_COUPON_CLAIM_SCOPE)
     .bind(&command.idempotency_key)
     .bind(request_hash)
@@ -5035,13 +5190,17 @@ async fn complete_claim_idempotency(
 
         UPDATE commerce_idempotency_key
         SET response_json = $1, status = 'completed', locked_until = NULL, updated_at = $2
-        WHERE tenant_id = $3 AND scope = $4 AND idempotency_key = $5
+        WHERE tenant_id = $3
+          AND organization_id = $4
+          AND scope = $5
+          AND idempotency_key = $6
 
 "#,
     )
     .bind(response_json)
     .bind(now)
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(PROMOTION_USER_COUPON_CLAIM_SCOPE)
     .bind(&command.idempotency_key)
     .execute(&mut **tx)
@@ -5116,12 +5275,15 @@ async fn load_promotion_for_claim(
         FROM promotion_offer o
         JOIN promotion_coupon_stock s
           ON s.tenant_id = o.tenant_id
+         AND s.organization_id = o.organization_id
          AND s.offer_id = o.id
         JOIN promotion_offer_version v
           ON v.tenant_id = s.tenant_id
+         AND v.organization_id = s.organization_id
          AND v.id = s.offer_version_id
         WHERE o.tenant_id = CAST($1 AS TEXT)
-          AND o.id = CAST($2 AS TEXT)
+          AND o.organization_id = CAST($2 AS TEXT)
+          AND o.id = CAST($3 AS TEXT)
           AND o.status = 'active'
           AND o.deleted_at IS NULL
           AND s.status = 'active'
@@ -5143,6 +5305,7 @@ async fn load_promotion_for_claim(
     );
     let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(&command.offer_id)
     .fetch_optional(&mut **tx)
     .await
@@ -5150,7 +5313,7 @@ async fn load_promotion_for_claim(
     .ok_or_else(|| CommerceServiceError::conflict("promotion offer is invalid or unavailable"))?;
 
     let scope = OfferRedemptionScope::from_row(&row);
-    scope.ensure_organization_allowed(command.organization_id.as_deref())?;
+    scope.ensure_organization_allowed(command.organization_id.as_str())?;
 
     Ok(ClaimPromotion {
         stock_id: string_cell(&row, "stock_id"),
@@ -5187,14 +5350,16 @@ async fn ensure_promotion_offer_can_be_claimed(
         SELECT COUNT(1)
         FROM promotion_user_coupon
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND subject_type = $2
-          AND subject_id = CAST($3 AS TEXT)
-          AND offer_id = $4
+          AND organization_id = CAST($2 AS TEXT)
+          AND subject_type = $3
+          AND subject_id = CAST($4 AS TEXT)
+          AND offer_id = $5
           AND LOWER(COALESCE(status, '')) NOT IN ('expired', 'disabled', 'voided', 'cancelled')
 
 "#,
     )
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(USER_SUBJECT_TYPE)
     .bind(&command.owner_user_id)
     .bind(&promotion.offer_id)
@@ -5209,7 +5374,7 @@ async fn ensure_promotion_offer_can_be_claimed(
     ensure_audience_allowed(
         tx,
         &command.tenant_id,
-        command.organization_id.as_deref(),
+        command.organization_id.as_str(),
         &command.owner_user_id,
         &promotion.audience_scope,
         None,
@@ -5224,8 +5389,8 @@ struct ClaimedPoolCode {
     expires_at: Option<String>,
 }
 
-/// 领取时从该 stock 的预生成券码池中发放一张券码。
-/// 池不存在（实时生成模式）时返回 None；池存在但已无可用券码时拒绝领取。
+/// 棰嗗彇鏃朵粠璇?stock 鐨勯鐢熸垚鍒哥爜姹犱腑鍙戞斁涓€寮犲埜鐮併€?
+/// 姹犱笉瀛樺湪锛堝疄鏃剁敓鎴愭ā寮忥級鏃惰繑鍥?None锛涙睜瀛樺湪浣嗗凡鏃犲彲鐢ㄥ埜鐮佹椂鎷掔粷棰嗗彇銆?
 async fn claim_pool_code_if_available(
     tx: &mut Transaction<'_, Postgres>,
     command: &ClaimPromotionUserCouponCommand,
@@ -5241,7 +5406,8 @@ async fn claim_pool_code_if_available(
                        'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expires_at
         FROM promotion_code
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND stock_id = $2
+          AND organization_id = CAST($2 AS TEXT)
+          AND stock_id = $3
           AND status = 'active'
           AND claimed_quantity = 0
           AND {starts_at}
@@ -5257,12 +5423,13 @@ async fn claim_pool_code_if_available(
     );
     let row = sqlx::query(sqlx::AssertSqlSafe(pool_sql.as_str()))
         .bind(&command.tenant_id)
+        .bind(&command.organization_id)
         .bind(&promotion.stock_id)
         .fetch_optional(&mut **tx)
     .await
     .map_err(|error| store_error("failed to claim promotion pool code", error))?;
     let Some(row) = row else {
-        // 未命中：区分「无池（实时生成模式）」与「池存在但已耗尽」
+        // 鏈懡涓細鍖哄垎銆屾棤姹狅紙瀹炴椂鐢熸垚妯″紡锛夈€嶄笌銆屾睜瀛樺湪浣嗗凡鑰楀敖銆?
         let pool_exists = sqlx::query_scalar::<_, bool>(
             r#"
 
@@ -5270,13 +5437,15 @@ async fn claim_pool_code_if_available(
                 SELECT 1
                 FROM promotion_code
                 WHERE tenant_id = CAST($1 AS TEXT)
-                  AND stock_id = $2
+                  AND organization_id = CAST($2 AS TEXT)
+                  AND stock_id = $3
                   AND status = 'active'
             )
 
 "#,
         )
         .bind(&command.tenant_id)
+        .bind(&command.organization_id)
         .bind(&promotion.stock_id)
         .fetch_one(&mut **tx)
         .await
@@ -5297,6 +5466,8 @@ async fn claim_pool_code_if_available(
         SET claimed_quantity = COALESCE(claimed_quantity, 0) + 1,
             updated_at = $1
         WHERE id = $2
+          AND tenant_id = CAST($3 AS TEXT)
+          AND organization_id = CAST($4 AS TEXT)
           AND status = 'active'
           AND claimed_quantity < max_claims
 
@@ -5304,6 +5475,8 @@ async fn claim_pool_code_if_available(
     )
     .bind(now)
     .bind(&code_id)
+    .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .execute(&mut **tx)
     .await
     .map_err(|error| store_error("failed to consume promotion pool code", error))?;
@@ -5352,7 +5525,7 @@ async fn insert_claimed_user_coupon(
     // the claim insert must supply it; omitting it aborted every claim.
     .bind(sdkwork_utils_rust::uuid())
     .bind(&command.tenant_id)
-    .bind(organization_binding(command.organization_id.as_deref()))
+    .bind(command.organization_id.as_str())
     .bind(claim_coupon_no(command))
     .bind(&promotion.stock_id)
     .bind(code_id)
@@ -5393,13 +5566,13 @@ async fn insert_claim_coupon_ledger_entry(
         r#"
 
         INSERT INTO promotion_coupon_ledger_entry
-            (id, uuid, tenant_id, stock_id, user_coupon_id, offer_id,
+            (id, uuid, tenant_id, organization_id, stock_id, user_coupon_id, offer_id,
              subject_type, subject_id, direction, quantity_delta, balance_after,
              business_type, business_no, request_no, idempotency_key,
              source_type, source_id, trace_id, created_at)
         VALUES
-            ($1, $2, $3, $4, $5, $6, $7, $8, 'debit', -1, $9,
-             'claim', $10, $11, $12, $13, $14, '', $15)
+            ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'debit', -1, $10,
+             'claim', $11, $12, $13, $14, $15, '', $16)
 
 "#,
     )
@@ -5408,6 +5581,7 @@ async fn insert_claim_coupon_ledger_entry(
     // default, so every ledger writer must supply it.
     .bind(sdkwork_utils_rust::uuid())
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(&promotion.stock_id)
     .bind(coupon_id)
     .bind(&promotion.offer_id)
@@ -5428,9 +5602,12 @@ async fn insert_claim_coupon_ledger_entry(
 
 async fn update_claim_promotion_counters(
     tx: &mut Transaction<'_, Postgres>,
+    tenant_id: &str,
+    organization_id: &str,
     promotion: &ClaimPromotion,
     now: &str,
 ) -> Result<(), CommerceServiceError> {
+    let organization_id = require_organization_scope(Some(organization_id))?;
     let requires_stock_quantity = promotion.stock_type.trim().to_ascii_lowercase() != "unlimited";
     let requires_stock_quantity_flag = if requires_stock_quantity {
         1_i64
@@ -5448,16 +5625,20 @@ async fn update_claim_promotion_counters(
             claimed_quantity = COALESCE(claimed_quantity, 0) + 1,
             updated_at = $2
         WHERE id = $3
+          AND tenant_id = CAST($4 AS TEXT)
+          AND organization_id = CAST($5 AS TEXT)
           AND status = 'active'
-          AND ($4 = 0 OR available_quantity > 0)
-          AND COALESCE(claimed_quantity, 0) = $5
-          AND ($6 IS NULL OR COALESCE(claimed_quantity, 0) < $7)
+          AND ($6 = 0 OR available_quantity > 0)
+          AND COALESCE(claimed_quantity, 0) = $7
+          AND ($8 IS NULL OR COALESCE(claimed_quantity, 0) < $9)
 
 "#,
     )
     .bind(requires_stock_quantity_flag)
     .bind(now)
     .bind(&promotion.stock_id)
+    .bind(tenant_id)
+    .bind(organization_id)
     .bind(requires_stock_quantity_flag)
     .bind(promotion.stock_claimed_quantity)
     .bind(promotion.total_quantity)
@@ -5477,7 +5658,7 @@ fn claim_request_hash(command: &ClaimPromotionUserCouponCommand) -> String {
     stable_storage_id(&[
         "claim",
         &command.tenant_id,
-        command.organization_id.as_deref().unwrap_or("global"),
+        command.organization_id.as_str(),
         &command.owner_user_id,
         &command.offer_id,
         &command.request_no,
@@ -5488,23 +5669,35 @@ fn claim_idempotency_id(command: &ClaimPromotionUserCouponCommand) -> String {
     stable_storage_id(&[
         "idem",
         &command.tenant_id,
+        &command.organization_id,
         PROMOTION_USER_COUPON_CLAIM_SCOPE,
         &command.idempotency_key,
     ])
 }
 
 fn claim_coupon_id(command: &ClaimPromotionUserCouponCommand) -> String {
-    stable_storage_id(&["claim-coupon", &command.tenant_id, &command.request_no])
+    stable_storage_id(&[
+        "claim-coupon",
+        &command.tenant_id,
+        &command.organization_id,
+        &command.request_no,
+    ])
 }
 
 fn claim_coupon_no(command: &ClaimPromotionUserCouponCommand) -> String {
-    stable_storage_id(&["claim-coupon-no", &command.tenant_id, &command.request_no])
+    stable_storage_id(&[
+        "claim-coupon-no",
+        &command.tenant_id,
+        &command.organization_id,
+        &command.request_no,
+    ])
 }
 
 fn claim_coupon_ledger_entry_id(command: &ClaimPromotionUserCouponCommand) -> String {
     stable_storage_id(&[
         "promotion-coupon-claim-ledger-entry",
         &command.tenant_id,
+        &command.organization_id,
         &command.request_no,
     ])
 }
@@ -5513,12 +5706,13 @@ fn claim_coupon_ledger_no(command: &ClaimPromotionUserCouponCommand) -> String {
     stable_storage_id(&[
         "promotion-coupon-claim-ledger",
         &command.tenant_id,
+        &command.organization_id,
         &command.request_no,
     ])
 }
 
 fn issued_claim_coupon_code(command: &ClaimPromotionUserCouponCommand) -> String {
-    stable_storage_id(&["CL", &command.request_no])
+    stable_storage_id(&["CL", &command.tenant_id, &command.organization_id, &command.request_no])
 }
 
 fn coupon_credit_points(discount_value: &str) -> Result<i64, CommerceServiceError> {
@@ -5649,8 +5843,8 @@ fn points_to_minor_units_string(points: i64) -> String {
 }
 
 pub(crate) fn stable_storage_id(parts: &[&str]) -> String {
-    // 用 ':' 作为 join 分隔符：sanitization 只保留字母数字与 '-_.'，
-    // ':' 会被替换为 '-'，因此清理后的各部分永远不会包含 ':'，join 无歧义、零碰撞。
+    // 鐢?':' 浣滀负 join 鍒嗛殧绗︼細sanitization 鍙繚鐣欏瓧姣嶆暟瀛椾笌 '-_.'锛?
+    // ':' 浼氳鏇挎崲涓?'-'锛屽洜姝ゆ竻鐞嗗悗鐨勫悇閮ㄥ垎姘歌繙涓嶄細鍖呭惈 ':'锛宩oin 鏃犳涔夈€侀浂纰版挒銆?
     parts
         .iter()
         .map(|part| {
@@ -5672,7 +5866,7 @@ fn account_id(command: &PromotionCodeRedemptionCommand) -> String {
     stable_storage_id(&[
         "account",
         &command.tenant_id,
-        command.organization_id.as_deref().unwrap_or("global"),
+        command.organization_id.as_str(),
         &command.owner_user_id,
         "points",
         POINTS_CURRENCY_CODE,
@@ -5680,17 +5874,28 @@ fn account_id(command: &PromotionCodeRedemptionCommand) -> String {
 }
 
 fn coupon_id(command: &PromotionCodeRedemptionCommand) -> String {
-    stable_storage_id(&["coupon", &command.tenant_id, &command.request_no])
+    stable_storage_id(&[
+        "coupon",
+        &command.tenant_id,
+        &command.organization_id,
+        &command.request_no,
+    ])
 }
 
 fn coupon_no(command: &PromotionCodeRedemptionCommand) -> String {
-    stable_storage_id(&["coupon-no", &command.tenant_id, &command.request_no])
+    stable_storage_id(&[
+        "coupon-no",
+        &command.tenant_id,
+        &command.organization_id,
+        &command.request_no,
+    ])
 }
 
 fn coupon_ledger_entry_id(command: &PromotionCodeRedemptionCommand) -> String {
     stable_storage_id(&[
         "promotion-coupon-ledger-entry",
         &command.tenant_id,
+        &command.organization_id,
         &command.request_no,
     ])
 }
@@ -5699,22 +5904,34 @@ fn coupon_ledger_no(command: &PromotionCodeRedemptionCommand) -> String {
     stable_storage_id(&[
         "promotion-coupon-ledger",
         &command.tenant_id,
+        &command.organization_id,
         &command.request_no,
     ])
 }
 
 fn ledger_entry_id(command: &PromotionCodeRedemptionCommand) -> String {
-    stable_storage_id(&["ledger", &command.tenant_id, &command.request_no])
+    stable_storage_id(&[
+        "ledger",
+        &command.tenant_id,
+        &command.organization_id,
+        &command.request_no,
+    ])
 }
 
 fn issued_coupon_code(command: &PromotionCodeRedemptionCommand) -> String {
-    stable_storage_id(&["CP", &command.request_no])
+    stable_storage_id(&[
+        "CP",
+        &command.tenant_id,
+        &command.organization_id,
+        &command.request_no,
+    ])
 }
 
 fn redeem_idempotency_id(command: &PromotionCodeRedemptionCommand) -> String {
     stable_storage_id(&[
         "idem",
         &command.tenant_id,
+        &command.organization_id,
         PROMOTION_CODE_REDEMPTION_SCOPE,
         &command.idempotency_key,
     ])
@@ -5724,7 +5941,7 @@ fn redeem_request_hash(command: &PromotionCodeRedemptionCommand) -> String {
     stable_storage_id(&[
         "redeem",
         &command.tenant_id,
-        command.organization_id.as_deref().unwrap_or("global"),
+        command.organization_id.as_str(),
         &command.owner_user_id,
         &command.code,
         &command.request_no,
@@ -5829,29 +6046,29 @@ pub(crate) fn current_timestamp_string() -> String {
     format_unix_timestamp(seconds)
 }
 
-/// 幂等锁的有效期（秒）。持有锁的请求必须在此时间内完成，否则视为崩溃残留，允许后续请求抢占。
+/// 骞傜瓑閿佺殑鏈夋晥鏈燂紙绉掞級銆傛寔鏈夐攣鐨勮姹傚繀椤诲湪姝ゆ椂闂村唴瀹屾垚锛屽惁鍒欒涓哄穿婧冩畫鐣欙紝鍏佽鍚庣画璇锋眰鎶㈠崰銆?
 const IDEMPOTENCY_LOCK_TTL_SECONDS: i64 = 60;
 
-/// 幂等记录的整体过期时间（秒）。超过此时间的记录视为历史遗留，可被清理。
+/// 骞傜瓑璁板綍鐨勬暣浣撹繃鏈熸椂闂达紙绉掞級銆傝秴杩囨鏃堕棿鐨勮褰曡涓哄巻鍙查仐鐣欙紝鍙娓呯悊銆?
 const IDEMPOTENCY_RECORD_TTL_SECONDS: i64 = 86_400;
 
-/// 基于当前时间戳计算锁过期时间字符串。
+/// 鍩轰簬褰撳墠鏃堕棿鎴宠绠楅攣杩囨湡鏃堕棿瀛楃涓层€?
 pub(crate) fn lock_expiry_timestamp(now: &str) -> String {
     timestamp_after_seconds(now, IDEMPOTENCY_LOCK_TTL_SECONDS)
 }
 
-/// 基于当前时间戳计算记录过期时间字符串。
+/// 鍩轰簬褰撳墠鏃堕棿鎴宠绠楄褰曡繃鏈熸椂闂村瓧绗︿覆銆?
 pub(crate) fn record_expiry_timestamp(now: &str) -> String {
     timestamp_after_seconds(now, IDEMPOTENCY_RECORD_TTL_SECONDS)
 }
 
-/// 将 "YYYY-MM-DD HH:MM:SS" 格式时间戳加指定秒数，返回同格式字符串。
+/// 灏?"YYYY-MM-DD HH:MM:SS" 鏍煎紡鏃堕棿鎴冲姞鎸囧畾绉掓暟锛岃繑鍥炲悓鏍煎紡瀛楃涓层€?
 fn timestamp_after_seconds(now: &str, seconds: i64) -> String {
     let total = parse_unix_timestamp(now).saturating_add(seconds);
     format_unix_timestamp(total)
 }
 
-/// 将 "YYYY-MM-DD HH:MM:SS" 格式时间戳解析为 unix 秒。
+/// 灏?"YYYY-MM-DD HH:MM:SS" 鏍煎紡鏃堕棿鎴宠В鏋愪负 unix 绉掋€?
 fn parse_unix_timestamp(value: &str) -> i64 {
     let parts: Vec<&str> = value.split_whitespace().collect();
     if parts.len() != 2 {
@@ -6136,42 +6353,42 @@ mod tests {
     #[test]
     fn member_card_dispatch_uses_atomic_guards_and_idempotency_constraints() {
         let source = include_str!("postgres_promotion.rs");
-        // 消耗扣减必须带总额度原子守卫
+        // 娑堣€楁墸鍑忓繀椤诲甫鎬婚搴﹀師瀛愬畧鍗?
         assert!(source.contains("UPDATE promotion_member_card"));
         assert!(source.contains("total_used + $3 <= total_quota"));
-        // 消耗流水必须带幂等键唯一约束
+        // 娑堣€楁祦姘村繀椤诲甫骞傜瓑閿敮涓€绾︽潫
         assert!(source.contains("INSERT INTO promotion_member_card_consumption"));
         assert!(source.contains("idempotency_key"));
-        // 开卡必须按券幂等（ON CONFLICT (tenant_id, user_coupon_id)）
+        // 寮€鍗″繀椤绘寜鍒稿箓绛夛紙ON CONFLICT (tenant_id, user_coupon_id)锛?
         assert!(source.contains("ON CONFLICT (tenant_id, user_coupon_id) DO NOTHING"));
-        // 兑换分发必须解析权益规则
+        // 鍏戞崲鍒嗗彂蹇呴』瑙ｆ瀽鏉冪泭瑙勫垯
         assert!(source.contains("credit_coupon_benefit_in_tx"));
         assert!(source.contains("grant_member_card_in_tx"));
-        // 每日限额按 UTC 自然日聚合
+        // 姣忔棩闄愰鎸?UTC 鑷劧鏃ヨ仛鍚?
         assert!(source.contains("date_trunc('day', CURRENT_TIMESTAMP AT TIME ZONE 'UTC')"));
-        // 生命周期扫描：transaction-scoped advisory lock 防多实例并发
+        // 鐢熷懡鍛ㄦ湡鎵弿锛歵ransaction-scoped advisory lock 闃插瀹炰緥骞跺彂
         assert!(source.contains("pg_try_advisory_xact_lock"));
         assert!(source.contains("activate_due_member_cards"));
         assert!(source.contains("expire_due_member_cards"));
-        // 排期开卡：scheduled 状态由 starts_at 决定
+        // 鎺掓湡寮€鍗★細scheduled 鐘舵€佺敱 starts_at 鍐冲畾
         assert!(source.contains("scheduled"));
         assert!(source.contains("starts_at_value"));
-        // 兑换预览：不落库的preview 链路
+        // 鍏戞崲棰勮锛氫笉钀藉簱鐨刾review 閾捐矾
         assert!(source.contains("preview_promotion_code"));
         assert!(source.contains("map_redemption_preview"));
-        // 兑换响应携带券标识
+        // 鍏戞崲鍝嶅簲鎼哄甫鍒告爣璇?
         assert!(source.contains("with_coupon"));
         assert!(source.contains("issued_coupon_code"));
-        // 每人每码限领排除失效券（与claim 口径一致：大小写归一）
+        // 姣忎汉姣忕爜闄愰鎺掗櫎澶辨晥鍒革紙涓巆laim 鍙ｅ緞涓€鑷达細澶у皬鍐欏綊涓€锛?
         assert!(source.contains("LOWER(COALESCE(status, '')) NOT IN ('expired', 'disabled', 'voided', 'cancelled')"));
-        // 限领上限取库存 per_user_limit，而不是硬编码 1
+        // 闄愰涓婇檺鍙栧簱瀛?per_user_limit锛岃€屼笉鏄‖缂栫爜 1
         assert!(source.contains("received_count >= promotion.per_user_limit.max(1)"));
     }
 
     #[test]
     fn promotion_window_checks_compare_instants_not_text() {
         let source = include_str!("postgres_promotion.rs");
-        // Regression: promotion rows carry two TEXT timestamp shapes — RFC 3339
+        // Regression: promotion rows carry two TEXT timestamp shapes 鈥?RFC 3339
         // from the admin console (`2026-11-10T09:12:00.000Z`) and the canonical
         // server form (`2026-11-10 09:12:44`). Text ordering across them is not
         // chronological ('T' > ' '), so a same-day `starts_at` made every code
@@ -6422,7 +6639,7 @@ mod tests {
         assert!(body.contains("skipped: true"));
         assert!(body.contains("tx.commit()"));
 
-        // Each entity is one `UPDATE` with an instant predicate — never a per-row
+        // Each entity is one `UPDATE` with an instant predicate 鈥?never a per-row
         // loop and never a text comparison of `expires_at`.
         for (marker, table, status_predicate) in [
             (
@@ -6824,7 +7041,7 @@ mod tests {
         assert!(apply.contains("&coupon.minimum_amount"));
         assert!(apply.contains("coupon.maximum_discount_amount.as_deref()"));
         // The order total arrives in canonical minor units from the breakdown
-        // row, so it is passed through without a second major→minor parsing.
+        // row, so it is passed through without a second major鈫抦inor parsing.
         assert!(apply.contains("order.total_amount_minor"));
         assert!(!apply.contains("money_cents(&order.total_amount"));
         // The application stores integer minor units, matching the order money
@@ -6931,7 +7148,7 @@ mod tests {
 
         // The whole reversal runs on one transaction: the entrypoint begins it
         // once and hands the same handle to the application reversal (which moves
-        // the status and then the money) — the extra `tx.commit()` in the body is
+        // the status and then the money) 鈥?the extra `tx.commit()` in the body is
         // the replayed-idempotency-key early return, which never reaches the
         // reversal at all.
         let entry = section_until(
@@ -6944,7 +7161,7 @@ mod tests {
         assert!(entry.contains("restore_user_coupon_after_reverse(&mut tx, &command, &now)"));
 
         // The reversal body locks the application row, guards the status, moves
-        // the status, and only then touches the budget — in that order.
+        // the status, and only then touches the budget 鈥?in that order.
         let reversal = section_until(
             source,
             "async fn reverse_discount_application",
@@ -7084,8 +7301,8 @@ mod tests {
     fn stale_reservation_sweep_is_set_based_with_its_own_lock() {
         let source = include_str!("postgres_promotion.rs");
 
-        // Its own advisory-lock key, distinct from the member-card (`—410`) and
-        // coupon (`—420`) sweeps: the three must be able to run concurrently.
+        // Its own advisory-lock key, distinct from the member-card (`鈥?10`) and
+        // coupon (`鈥?20`) sweeps: the three must be able to run concurrently.
         assert!(source.contains(
             "const PROMOTION_BUDGET_RESERVATION_SWEEP_LOCK_KEY: i64 = 71_091_238_430;"
         ));
@@ -7143,7 +7360,7 @@ mod tests {
         assert!(baseline.contains("WHERE status = 'applied';"));
 
         // One aggregated audit row carries the pass size.
-        let audit = section_until(source, &audit_start, "/// advisory lock 键：会员卡生命周期扫描");
+        let audit = section_until(source, &audit_start, "/// advisory lock 閿細浼氬憳鍗＄敓鍛藉懆鏈熸壂鎻?);
         assert_eq!(audit.matches("INSERT INTO promotion_audit_event").count(), 1);
         assert!(audit.contains("'budget.release_expired'"));
         assert!(audit.contains("$3"));
@@ -7159,8 +7376,8 @@ mod tests {
     #[test]
     fn budget_ledger_invariant_is_preserved_by_every_direction() {
         // Arithmetic mirror of the SQL predicates: `reserve` moves
-        // available→reserved, `settle` reserved→used, `release`
-        // reserved→available. Every step keeps the sum constant, so the table's
+        // available鈫抮eserved, `settle` reserved鈫抲sed, `release`
+        // reserved鈫抋vailable. Every step keeps the sum constant, so the table's
         // `chk_pba_amounts` invariant (`available + reserved + used <= total`)
         // holds and no bucket can go negative.
         #[derive(Clone, Copy)]
@@ -7294,7 +7511,7 @@ mod tests {
                 "async fn insert_discount_application",
             ),
             section_until(source, &sweep_start, &audit_start),
-            section_until(source, &audit_start, "/// advisory lock 键：会员卡生命周期扫描"),
+            section_until(source, &audit_start, "/// advisory lock 閿細浼氬憳鍗＄敓鍛藉懆鏈熸壂鎻?),
         ]
         .join("\n");
         // The application amount is handed to the reserve already converted, so
@@ -7482,14 +7699,19 @@ mod tests {
 }
 
 fn member_card_id(command: &GrantMemberCardCommand) -> String {
-    stable_storage_id(&["member-card", &command.tenant_id, &command.request_no])
+    stable_storage_id(&[
+        "member-card",
+        &command.tenant_id,
+        &command.organization_id,
+        &command.request_no,
+    ])
 }
 
 fn member_card_consumption_id(command: &ConsumeMemberCardCommand) -> String {
     stable_storage_id(&[
         "member-card-usage",
         &command.tenant_id,
-        command.organization_id.as_deref().unwrap_or("global"),
+        command.organization_id.as_str(),
         &command.owner_user_id,
         &command.idempotency_key,
     ])
@@ -7505,12 +7727,18 @@ async fn load_member_card_consumption_replay(
         SELECT c.card_id, c.amount, c.balance_after, card.daily_quota, card.total_quota,
                card.total_used
         FROM promotion_member_card_consumption c
-        JOIN promotion_member_card card ON card.tenant_id = c.tenant_id AND card.id = c.card_id
-        WHERE c.id = $1 AND c.tenant_id = $2
+        JOIN promotion_member_card card
+          ON card.tenant_id = c.tenant_id
+         AND card.organization_id = c.organization_id
+         AND card.id = c.card_id
+        WHERE c.id = $1
+          AND c.tenant_id = $2
+          AND c.organization_id = CAST($3 AS TEXT)
         "#,
     )
     .bind(consumption_id)
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| store_error("failed to load member card consumption replay", error))?;
@@ -7521,11 +7749,14 @@ async fn load_member_card_consumption_replay(
         r#"
         SELECT COALESCE(SUM(amount), 0)
         FROM promotion_member_card_consumption
-        WHERE tenant_id = $1 AND card_id = $2
+        WHERE tenant_id = $1
+          AND organization_id = CAST($2 AS TEXT)
+          AND card_id = $3
           AND CAST(occurred_at AS TIMESTAMP) >= date_trunc('day', CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
         "#,
     )
     .bind(&command.tenant_id)
+    .bind(&command.organization_id)
     .bind(string_cell(&row, "card_id"))
     .fetch_one(&mut **tx)
     .await
@@ -7572,7 +7803,12 @@ async fn grant_member_card_in_tx(
     let now = current_timestamp_string();
     let card_id = member_card_id(command);
     let card_uuid = sdkwork_utils_rust::uuid();
-    let card_no = stable_storage_id(&["member-card", &command.tenant_id, &command.request_no]);
+    let card_no = stable_storage_id(&[
+        "member-card",
+        &command.tenant_id,
+        &command.organization_id,
+        &command.request_no,
+    ]);
     // Normalize a caller-supplied planned start so the stored value, the
     // scheduled/active decision and the expiry derivation all use one instant.
     let requested_start = match command.starts_at.as_deref() {
@@ -7581,7 +7817,7 @@ async fn grant_member_card_in_tx(
     };
     let now_epoch = timestamps::epoch_seconds(&now)
         .ok_or_else(|| CommerceServiceError::storage("runtime clock is unreadable"))?;
-    // 排期生效：starts_at 在未来→scheduled，由生命周期 worker 激活；否则立即 active
+    // 鎺掓湡鐢熸晥锛歴tarts_at 鍦ㄦ湭鏉モ啋scheduled锛岀敱鐢熷懡鍛ㄦ湡 worker 婵€娲伙紱鍚﹀垯绔嬪嵆 active
     let (status, starts_at_value, expiry_base) = match requested_start {
         Some(starts_at)
             if timestamps::epoch_seconds(&starts_at).is_some_and(|value| value > now_epoch) =>
@@ -7603,13 +7839,13 @@ async fn grant_member_card_in_tx(
                  CASE WHEN $18::TIMESTAMPTZ IS NULL THEN NULL ELSE $18::TIMESTAMPTZ END,
                  CURRENT_TIMESTAMP) + make_interval(days => $19),
                  'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 0, $20, $20)
-        ON CONFLICT (tenant_id, user_coupon_id) DO NOTHING
+        ON CONFLICT (tenant_id, organization_id, user_coupon_id) DO NOTHING
         "#,
     )
     .bind(&card_id)
     .bind(&card_uuid)
     .bind(&command.tenant_id)
-    .bind(organization_binding(command.organization_id.as_deref()))
+    .bind(command.organization_id.as_str())
     .bind(&card_no)
     .bind(&command.offer_id)
     .bind(&command.offer_version_id)
@@ -7632,17 +7868,20 @@ async fn grant_member_card_in_tx(
     .rows_affected();
 
     let row = if inserted == 0 {
-        // 幂等重放：同一张券已开卡，返回既有卡
+        // 骞傜瓑閲嶆斁锛氬悓涓€寮犲埜宸插紑鍗★紝杩斿洖鏃㈡湁鍗?
         sqlx::query(
             r#"
             SELECT id, card_no, offer_id, offer_version_id, user_coupon_id, owner_user_id,
                    period, duration_days, daily_quota, total_quota, total_used, status,
                    starts_at, expires_at, created_at, updated_at
             FROM promotion_member_card
-            WHERE tenant_id = $1 AND user_coupon_id = $2
+            WHERE tenant_id = $1
+              AND organization_id = CAST($2 AS TEXT)
+              AND user_coupon_id = $3
             "#,
         )
         .bind(&command.tenant_id)
+        .bind(&command.organization_id)
         .bind(&command.user_coupon_id)
         .fetch_one(&mut **tx)
         .await
@@ -7654,11 +7893,14 @@ async fn grant_member_card_in_tx(
                    period, duration_days, daily_quota, total_quota, total_used, status,
                    starts_at, expires_at, created_at, updated_at
             FROM promotion_member_card
-            WHERE id = $1 AND tenant_id = $2
+            WHERE id = $1
+              AND tenant_id = $2
+              AND organization_id = CAST($3 AS TEXT)
             "#,
         )
         .bind(&card_id)
         .bind(&command.tenant_id)
+        .bind(&command.organization_id)
         .fetch_one(&mut **tx)
         .await
         .map_err(|error| store_error("failed to load granted member card", error))?
@@ -7668,17 +7910,17 @@ async fn grant_member_card_in_tx(
 
 
 
-/// 券兑现主体的通用字段（redeem 与 claim 共用）。
+/// 鍒稿厬鐜颁富浣撶殑閫氱敤瀛楁锛坮edeem 涓?claim 鍏辩敤锛夈€?
 struct CouponSubject<'a> {
     tenant_id: &'a str,
-    organization_id: Option<&'a str>,
+    organization_id: &'a str,
     owner_user_id: &'a str,
     request_no: &'a str,
     idempotency_key: &'a str,
     source_remark: &'a str,
 }
 
-/// 权益兑现结果：按券权益类型分发的入账/开卡信息。
+/// 鏉冪泭鍏戠幇缁撴灉锛氭寜鍒告潈鐩婄被鍨嬪垎鍙戠殑鍏ヨ处/寮€鍗′俊鎭€?
 struct BenefitCredit {
     amount_minor: String,
     credited_points: i64,
@@ -7690,8 +7932,8 @@ struct BenefitCredit {
     member_card_no: Option<String>,
 }
 
-/// 兑换码兑现分发：解析券权益并按类型入账（Token Bank/积分/现金）或开通会员卡。
-/// 无权益规则的存量券回退按 discount_value 记积分。
+/// 鍏戞崲鐮佸厬鐜板垎鍙戯細瑙ｆ瀽鍒告潈鐩婂苟鎸夌被鍨嬪叆璐︼紙Token Bank/绉垎/鐜伴噾锛夋垨寮€閫氫細鍛樺崱銆?
+/// 鏃犳潈鐩婅鍒欑殑瀛橀噺鍒稿洖閫€鎸?discount_value 璁扮Н鍒嗐€?
 async fn credit_coupon_benefit_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     command: &PromotionCodeRedemptionCommand,
@@ -7702,7 +7944,7 @@ async fn credit_coupon_benefit_in_tx(
     let benefit = parse_admin_coupon_benefit(promotion.rule_json.as_deref())?;
     let subject = CouponSubject {
         tenant_id: &command.tenant_id,
-        organization_id: command.organization_id.as_deref(),
+        organization_id: command.organization_id.as_str(),
         owner_user_id: &command.owner_user_id,
         request_no: &command.request_no,
         idempotency_key: &command.idempotency_key,
@@ -7716,6 +7958,8 @@ async fn credit_coupon_benefit_in_tx(
             let balance_after = checked_points_add(account.available_points, credited_points)?;
             update_account_points(
                 tx,
+                &command.tenant_id,
+                &command.organization_id,
                 &account.id,
                 account.available_points,
                 credited_points,
@@ -7825,7 +8069,7 @@ async fn credit_coupon_benefit_in_tx(
         }) => {
             let card_command = GrantMemberCardCommand::new(
                 &command.tenant_id,
-                command.organization_id.as_deref(),
+                command.organization_id.as_str(),
                 &command.owner_user_id,
                 &promotion.offer_id,
                 &promotion.offer_version_id,
@@ -7853,7 +8097,7 @@ async fn credit_coupon_benefit_in_tx(
     }
 }
 
-/// 存量无规则券兜底：按 discount_value 记积分。
+/// 瀛橀噺鏃犺鍒欏埜鍏滃簳锛氭寜 discount_value 璁扮Н鍒嗐€?
 async fn credit_legacy_points_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     command: &PromotionCodeRedemptionCommand,
@@ -7866,6 +8110,8 @@ async fn credit_legacy_points_in_tx(
     let balance_after = checked_points_add(account.available_points, credited_points)?;
     update_account_points(
         tx,
+        &command.tenant_id,
+        &command.organization_id,
         &account.id,
         account.available_points,
         credited_points,
@@ -7904,7 +8150,7 @@ async fn credit_legacy_points_in_tx(
     })
 }
 
-/// 通用资产账户入账（Token Bank/现金等）：确保账户、更新余额、写账户流水。
+/// 閫氱敤璧勪骇璐︽埛鍏ヨ处锛圱oken Bank/鐜伴噾绛夛級锛氱‘淇濊处鎴枫€佹洿鏂颁綑棰濄€佸啓璐︽埛娴佹按銆?
 async fn credit_asset_account_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     subject: &CouponSubject<'_>,
@@ -7917,7 +8163,16 @@ async fn credit_asset_account_in_tx(
 ) -> Result<i64, CommerceServiceError> {
     let account = ensure_asset_account(tx, subject, asset_type, currency_code, account_scope, now).await?;
     let balance_after = checked_points_add(account.available_amount, amount)?;
-    update_account_points(tx, &account.id, account.available_amount, amount, now).await?;
+    update_account_points(
+        tx,
+        subject.tenant_id,
+        subject.organization_id,
+        &account.id,
+        account.available_amount,
+        amount,
+        now,
+    )
+    .await?;
     insert_asset_account_ledger(
         tx,
         subject,
@@ -7952,7 +8207,7 @@ async fn ensure_asset_account(
     let account_id = stable_storage_id(&[
         "account",
         subject.tenant_id,
-        subject.organization_id.unwrap_or("global"),
+        subject.organization_id,
         subject.owner_user_id,
         account_scope,
         currency_code,
@@ -7970,7 +8225,7 @@ async fn ensure_asset_account(
     )
     .bind(&account_id)
     .bind(subject.tenant_id)
-    .bind(organization_binding(subject.organization_id))
+    .bind(subject.organization_id)
     .bind(subject.owner_user_id)
     .bind(asset_type)
     .bind(currency_code)
@@ -7996,7 +8251,7 @@ async fn load_asset_account(
         SELECT id, CAST(COALESCE(available_amount, '0') AS BIGINT) AS available_amount
         FROM commerce_account
         WHERE tenant_id = CAST($1 AS TEXT)
-          AND ((organization_id = CAST($2 AS TEXT)) OR (organization_id = '0' AND $2 IS NULL))
+          AND organization_id = CAST($2 AS TEXT)
           AND owner_user_id = CAST($3 AS TEXT)
           AND asset_type = $4
           AND currency_code = $5
@@ -8043,11 +8298,12 @@ async fn insert_asset_account_ledger(
     .bind(stable_storage_id(&[
         "ledger",
         subject.tenant_id,
+        subject.organization_id,
         asset_type,
         subject.request_no,
     ]))
     .bind(subject.tenant_id)
-    .bind(organization_binding(subject.organization_id))
+    .bind(subject.organization_id)
     .bind(account_id)
     .bind(subject.owner_user_id)
     .bind(asset_type)
@@ -8147,21 +8403,21 @@ fn map_redemption_preview(
     })
 }
 
-/// advisory lock 键：过期预算预留扫描（防多实例并发）。
+/// advisory lock 閿細杩囨湡棰勭畻棰勭暀鎵弿锛堥槻澶氬疄渚嬪苟鍙戯級銆?
 ///
 /// Deliberately its own literal (`71_091_238_430`), distinct from
-/// [`MEMBER_CARD_LIFECYCLE_SWEEP_LOCK_KEY`] (`…410`) and
-/// [`PROMOTION_LIFECYCLE_SWEEP_LOCK_KEY`] (`…420`): the three sweeps touch
+/// [`MEMBER_CARD_LIFECYCLE_SWEEP_LOCK_KEY`] (`鈥?10`) and
+/// [`PROMOTION_LIFECYCLE_SWEEP_LOCK_KEY`] (`鈥?20`): the three sweeps touch
 /// disjoint tables and must be able to run concurrently. A shared key would make
 /// one instance's sweep silently skip another's.
 const PROMOTION_BUDGET_RESERVATION_SWEEP_LOCK_KEY: i64 = 71_091_238_430;
 
-/// 过期预算预留扫描结果。
+/// 杩囨湡棰勭畻棰勭暀鎵弿缁撴灉銆?
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct BudgetReservationSweepOutcome {
-    /// Applications moved `applied` → `released` by this pass.
+    /// Applications moved `applied` 鈫?`released` by this pass.
     pub released: i64,
-    /// true 表示本轮被 advisory lock 跳过（另一实例正在执行）。
+    /// true 琛ㄧず鏈疆琚?advisory lock 璺宠繃锛堝彟涓€瀹炰緥姝ｅ湪鎵ц锛夈€?
     pub skipped: bool,
 }
 
@@ -8292,10 +8548,10 @@ async fn insert_budget_release_expired_audit_event(
     Ok(())
 }
 
-/// advisory lock 键：会员卡生命周期扫描（防多实例并发）。
+/// advisory lock 閿細浼氬憳鍗＄敓鍛藉懆鏈熸壂鎻忥紙闃插瀹炰緥骞跺彂锛夈€?
 const MEMBER_CARD_LIFECYCLE_SWEEP_LOCK_KEY: i64 = 71_091_238_410;
 
-/// advisory lock 键：券生命周期扫描（防多实例并发）。
+/// advisory lock 閿細鍒哥敓鍛藉懆鏈熸壂鎻忥紙闃插瀹炰緥骞跺彂锛夈€?
 ///
 /// Deliberately a different literal from [`MEMBER_CARD_LIFECYCLE_SWEEP_LOCK_KEY`]
 /// (`71_091_238_410`): the member-card sweep and the coupon sweep are separate
@@ -8303,23 +8559,23 @@ const MEMBER_CARD_LIFECYCLE_SWEEP_LOCK_KEY: i64 = 71_091_238_410;
 /// sweep in one instance silently skip the coupon sweep in another.
 const PROMOTION_LIFECYCLE_SWEEP_LOCK_KEY: i64 = 71_091_238_420;
 
-/// 券生命周期扫描结果。
+/// 鍒哥敓鍛藉懆鏈熸壂鎻忕粨鏋溿€?
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PromotionLifecycleSweepOutcome {
-    /// Wallet coupons moved `claimed|active|pending` → `expired`.
+    /// Wallet coupons moved `claimed|active|pending` 鈫?`expired`.
     pub expired_user_coupons: i64,
-    /// Unclaimed codes moved `active` → `expired`.
+    /// Unclaimed codes moved `active` 鈫?`expired`.
     pub expired_codes: i64,
-    /// true 表示本轮被 advisory lock 跳过（另一实例正在执行）。
+    /// true 琛ㄧず鏈疆琚?advisory lock 璺宠繃锛堝彟涓€瀹炰緥姝ｅ湪鎵ц锛夈€?
     pub skipped: bool,
 }
 
 
-/// 会员卡生命周期扫描结果。
+/// 浼氬憳鍗＄敓鍛藉懆鏈熸壂鎻忕粨鏋溿€?
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct MemberCardLifecycleSweepOutcome {
     pub activated: i64,
     pub expired: i64,
-    /// true 表示本轮被 advisory lock 跳过（另一实例正在执行）。
+    /// true 琛ㄧず鏈疆琚?advisory lock 璺宠繃锛堝彟涓€瀹炰緥姝ｅ湪鎵ц锛夈€?
     pub skipped: bool,
 }

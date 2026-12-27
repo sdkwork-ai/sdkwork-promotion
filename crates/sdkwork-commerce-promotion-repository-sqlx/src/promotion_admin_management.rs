@@ -1,4 +1,4 @@
-use chrono::Utc;
+﻿use chrono::Utc;
 use sdkwork_commerce_promotion_service::{
     code_disable_decision, code_reissue_decision, finalize_code_export, release_decision,
     settle_decision, user_coupon_void_decision, CodeReissueOutcome, PromotionAdminListQuery,
@@ -164,7 +164,7 @@ pub(crate) async fn delete_campaign(
     campaign_id: String,
 ) -> Result<bool, CommerceServiceError> {
     let affected = match pool {
-        AdminPool::Postgres(pool) => sqlx::query("DELETE FROM promotion_campaign c WHERE c.id=$1 AND c.tenant_id=$2 AND c.organization_id=$3 AND c.status='draft' AND NOT EXISTS (SELECT 1 FROM promotion_offer o WHERE o.tenant_id=c.tenant_id AND o.campaign_id=c.id AND o.deleted_at IS NULL)").bind(campaign_id.as_str()).bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).execute(pool).await.map_err(|error| storage("delete campaign", error))?.rows_affected(),
+        AdminPool::Postgres(pool) => sqlx::query("DELETE FROM promotion_campaign c WHERE c.id=$1 AND c.tenant_id=$2 AND c.organization_id=$3 AND c.status='draft' AND NOT EXISTS (SELECT 1 FROM promotion_offer o WHERE o.tenant_id=c.tenant_id AND o.organization_id=c.organization_id AND o.campaign_id=c.id AND o.deleted_at IS NULL)").bind(campaign_id.as_str()).bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).execute(pool).await.map_err(|error| storage("delete campaign", error))?.rows_affected(),
     };
     Ok(affected == 1)
 }
@@ -245,7 +245,7 @@ pub(crate) async fn delete_offer(
     offer_id: String,
 ) -> Result<bool, CommerceServiceError> {
     let affected = match pool {
-        AdminPool::Postgres(pool) => sqlx::query("UPDATE promotion_offer o SET o.deleted_at=TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'), o.version=o.version+1, o.updated_at=TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') WHERE o.id=$1 AND o.tenant_id=$2 AND o.organization_id=$3 AND o.deleted_at IS NULL AND o.status='disabled' AND o.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM promotion_coupon_stock s WHERE s.tenant_id=o.tenant_id AND s.offer_id=o.id)").bind(offer_id.to_string()).bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).execute(pool).await.map_err(|error| storage("delete offer", error))?.rows_affected(),
+        AdminPool::Postgres(pool) => sqlx::query("UPDATE promotion_offer o SET o.deleted_at=TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'), o.version=o.version+1, o.updated_at=TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') WHERE o.id=$1 AND o.tenant_id=$2 AND o.organization_id=$3 AND o.deleted_at IS NULL AND o.status='disabled' AND o.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM promotion_coupon_stock s WHERE s.tenant_id=o.tenant_id AND s.organization_id=o.organization_id AND s.offer_id=o.id)").bind(offer_id.to_string()).bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).execute(pool).await.map_err(|error| storage("delete offer", error))?.rows_affected(),
     };
     Ok(affected == 1)
 }
@@ -256,7 +256,7 @@ pub(crate) async fn delete_offer(
 /// Money-unit rule for this change: `promotion_coupon_stock.budget_amount_minor`
 /// and every `promotion_budget_account` / `promotion_budget_ledger_entry` amount
 /// is an integer minor unit (`*_minor BIGINT`). The request already carries minor
-/// units, so this boundary stores the value as given — no float and no division
+/// units, so this boundary stores the value as given 鈥?no float and no division
 /// by 100. Legacy decimal-major strings live only on
 /// `promotion_offer_version.discount_value` / `minimum_amount` and are converted
 /// with `money_cents` at the point where an application amount is derived.
@@ -278,7 +278,7 @@ pub(crate) async fn create_coupon_stock(
                 .await
                 .map_err(|error| storage("begin create coupon stock", error))?;
             let row = sqlx::query(
-                "SELECT o.current_offer_version_id, COALESCE(v.currency_code, '') AS currency_code FROM promotion_offer o LEFT JOIN promotion_offer_version v ON v.id = o.current_offer_version_id AND v.tenant_id = o.tenant_id WHERE o.id=$1 AND o.tenant_id=$2 AND o.organization_id=$3",
+                "SELECT o.current_offer_version_id, COALESCE(v.currency_code, '') AS currency_code FROM promotion_offer o LEFT JOIN promotion_offer_version v ON v.id = o.current_offer_version_id AND v.tenant_id = o.tenant_id AND v.organization_id = o.organization_id WHERE o.id=$1 AND o.tenant_id=$2 AND o.organization_id=$3",
             )
             .bind(input.offer_id.to_string())
             .bind(scope.tenant_id.to_string())
@@ -365,19 +365,24 @@ async fn insert_coupon_budget_account(
         ));
     }
     let tenant_id = scope.tenant_id.to_string();
+    let organization_id = scope.organization_id.to_string();
     sqlx::query(
         "INSERT INTO promotion_budget_account (id,uuid,tenant_id,organization_id,budget_no,offer_id,offer_version_id,stock_id,currency_code,total_amount_minor,available_amount_minor,reserved_amount_minor,used_amount_minor,status,version,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10,0,0,'active',0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
     )
     .bind(crate::postgres_promotion::stable_storage_id(&[
         "budget-account",
         tenant_id.as_str(),
+        organization_id.as_str(),
         stock_id,
     ]))
     .bind(uuid())
     .bind(tenant_id.as_str())
-    .bind(scope.organization_id.to_string())
+    .bind(&organization_id)
     .bind(crate::postgres_promotion::stable_storage_id(&[
-        "BUD", tenant_id.as_str(), stock_id,
+        "BUD",
+        tenant_id.as_str(),
+        organization_id.as_str(),
+        stock_id,
     ]))
     .bind(input.offer_id.to_string())
     .bind(offer_version_id)
@@ -395,7 +400,7 @@ async fn retrieve_offer_postgres(
     scope: &PromotionAdminScope,
     offer_id: String,
 ) -> Result<Option<sqlx::postgres::PgRow>, CommerceServiceError> {
-    let sql = format!("SELECT {OFFER_COLUMNS} FROM promotion_offer o LEFT JOIN promotion_offer_version v ON v.id=o.current_offer_version_id AND v.tenant_id=o.tenant_id WHERE o.id=$1 AND o.tenant_id=$2 AND o.organization_id=$3");
+    let sql = format!("SELECT {OFFER_COLUMNS} FROM promotion_offer o LEFT JOIN promotion_offer_version v ON v.id=o.current_offer_version_id AND v.tenant_id=o.tenant_id AND v.organization_id=o.organization_id WHERE o.id=$1 AND o.tenant_id=$2 AND o.organization_id=$3");
     sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(offer_id.to_string())
         .bind(scope.tenant_id.to_string())
@@ -426,6 +431,7 @@ async fn create_offer_postgres(
     insert_offer_version_postgres(
         &mut tx,
         scope.tenant_id,
+        scope.organization_id,
         offer_id,
         version_id,
         version_uuid,
@@ -451,7 +457,7 @@ async fn update_offer_postgres(
         .await
         .map_err(|error| storage("begin update offer", error))?;
     validate_campaign_reference_postgres(&mut tx, scope, input.campaign_id.clone()).await?;
-    let version_no = sqlx::query_scalar::<_, i32>("SELECT COALESCE(MAX(version_no),0)+1 FROM promotion_offer_version WHERE tenant_id=$1 AND offer_id=$2").bind(scope.tenant_id.to_string()).bind(offer_id.to_string()).fetch_one(&mut *tx).await.map_err(|error| storage("resolve offer version", error))?;
+    let version_no = sqlx::query_scalar::<_, i32>("SELECT COALESCE(MAX(version_no),0)+1 FROM promotion_offer_version WHERE tenant_id=$1 AND organization_id=$2 AND offer_id=$3").bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).bind(offer_id.to_string()).fetch_one(&mut *tx).await.map_err(|error| storage("resolve offer version", error))?;
     let affected = sqlx::query("UPDATE promotion_offer SET campaign_id=$1,offer_code=$2,offer_type=$3,audience_scope=$4,combinability=$5,priority=$6,goods_scope=$7,current_offer_version_id=$8,display_name=$9,description=$10,starts_at=$11,ends_at=$12,status=$13,redemption_scope=$14,redemption_organization_ids_json=$15,redemption_city_codes_json=$16,version=version+1,updated_at=TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') WHERE id=$17 AND tenant_id=$18 AND organization_id=$19 AND version=$20 AND deleted_at IS NULL")
         .bind(input.campaign_id.clone().map(|value| value.to_string())).bind(trimmed(&input.offer_code)).bind(input.offer_type.trim()).bind(input.audience_scope.trim()).bind(input.combinability.trim()).bind(input.priority).bind(input.goods_scope.trim()).bind(version_id.to_string()).bind(input.display_name.trim()).bind(trimmed(&input.description)).bind(input.starts_at.trim()).bind(trimmed(&input.ends_at)).bind(&input.status).bind(input.redemption_scope.trim()).bind(json_string_list(&input.redemption_organization_ids)).bind(json_string_list(&input.redemption_city_codes)).bind(offer_id.to_string()).bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).bind(input.version.expect("validated offer version"))
         .execute(&mut *tx).await.map_err(|error| storage("update offer", error))?.rows_affected();
@@ -481,6 +487,7 @@ async fn update_offer_postgres(
     insert_offer_version_postgres(
         &mut tx,
         scope.tenant_id,
+        scope.organization_id,
         offer_id,
         version_id,
         version_uuid,
@@ -513,6 +520,7 @@ async fn validate_campaign_reference_postgres(
 async fn insert_offer_version_postgres(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     tenant_id: i64,
+    organization_id: i64,
     offer_id: String,
     version_id: String,
     uuid: &str,
@@ -530,8 +538,8 @@ async fn insert_offer_version_postgres(
         benefit_daily_quota,
         benefit_total_quota,
     ) = benefit_column_values(input.coupon_benefit.as_ref());
-    sqlx::query("INSERT INTO promotion_offer_version (id,uuid,tenant_id,offer_id,version_no,discount_type,discount_value,minimum_amount,maximum_discount_amount,maximum_quantity_per_order,currency_code,rule_json,stack_rule_json,benefit_kind,benefit_grant_amount,benefit_bonus_amount,benefit_grant_points,benefit_period,benefit_duration_days,benefit_daily_quota,benefit_total_quota,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,1,$10,$11,NULL,$12,$13,$14,$15,$16,$17,$18,$19,TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'),TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))")
-        .bind(version_id.to_string()).bind(uuid).bind(tenant_id).bind(offer_id.to_string()).bind(version_no)
+    sqlx::query("INSERT INTO promotion_offer_version (id,uuid,tenant_id,organization_id,offer_id,version_no,discount_type,discount_value,minimum_amount,maximum_discount_amount,maximum_quantity_per_order,currency_code,rule_json,stack_rule_json,benefit_kind,benefit_grant_amount,benefit_bonus_amount,benefit_grant_points,benefit_period,benefit_duration_days,benefit_daily_quota,benefit_total_quota,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,1,$11,$12,NULL,$13,$14,$15,$16,$17,$18,$19,$20,TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'),TO_CHAR(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'))")
+        .bind(version_id.to_string()).bind(uuid).bind(tenant_id).bind(organization_id).bind(offer_id.to_string()).bind(version_no)
         // The validation normalizes the closed set to upper case; store the
         // canonical form so apply/compute never has to reinterpret casing.
         .bind(input.discount_type.trim().to_ascii_uppercase()).bind(input.discount_value.trim()).bind(input.minimum_amount.trim()).bind(trimmed(&input.maximum_discount_amount)).bind(input.currency_code.trim()).bind(rule_json)
@@ -540,9 +548,8 @@ async fn insert_offer_version_postgres(
     Ok(())
 }
 
-/// 从权益领域类型提取结构化列值（benefit_kind, grant_amount, bonus_amount, grant_points,
-/// period, duration_days, daily_quota, total_quota），与 rule_json 双写保持一致。
-#[allow(clippy::type_complexity)]
+/// 浠庢潈鐩婇鍩熺被鍨嬫彁鍙栫粨鏋勫寲鍒楀€硷紙benefit_kind, grant_amount, bonus_amount, grant_points,
+/// period, duration_days, daily_quota, total_quota锛夛紝涓?rule_json 鍙屽啓淇濇寔涓€鑷淬€?#[allow(clippy::type_complexity)]
 fn benefit_column_values(
     benefit: Option<&PromotionCouponBenefit>,
 ) -> (
@@ -617,7 +624,7 @@ async fn retrieve_stock(
     let columns = "s.id,s.offer_id,s.stock_no,s.stock_type,s.code_issue_mode,s.total_quantity,s.available_quantity,s.claimed_quantity,s.redeemed_quantity,s.locked_quantity,s.per_user_limit,CAST(s.claim_starts_at AS TEXT) AS claim_starts_at,CAST(s.claim_ends_at AS TEXT) AS claim_ends_at,s.status,b.total_amount_minor AS budget_amount_minor,b.available_amount_minor AS budget_available_minor,b.reserved_amount_minor AS budget_reserved_minor,b.used_amount_minor AS budget_used_minor";
     let row = match pool {
         AdminPool::Postgres(pool) => {
-            let sql=format!("SELECT {columns} FROM promotion_coupon_stock s LEFT JOIN promotion_budget_account b ON b.tenant_id = s.tenant_id AND b.stock_id = s.id WHERE s.id=$1 AND s.tenant_id=$2 AND s.organization_id=$3");
+            let sql=format!("SELECT {columns} FROM promotion_coupon_stock s LEFT JOIN promotion_budget_account b ON b.tenant_id = s.tenant_id AND b.organization_id = s.organization_id AND b.stock_id = s.id WHERE s.id=$1 AND s.tenant_id=$2 AND s.organization_id=$3");
             sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(stock_id.to_string())
                 .bind(scope.tenant_id.to_string())
@@ -767,12 +774,18 @@ async fn create_code_batch_postgres(
                v.lifecycle_status AS version_lifecycle_status,
                o.starts_at AS offer_starts_at, o.ends_at AS offer_ends_at,
                (SELECT COUNT(1) FROM promotion_code existing
-                 WHERE existing.tenant_id = s.tenant_id AND existing.stock_id = s.id) AS existing_code_count
+                 WHERE existing.tenant_id = s.tenant_id
+                   AND existing.organization_id = s.organization_id
+                   AND existing.stock_id = s.id) AS existing_code_count
         FROM promotion_coupon_stock s
         JOIN promotion_offer o
-          ON o.tenant_id = s.tenant_id AND o.id = s.offer_id
+          ON o.tenant_id = s.tenant_id
+         AND o.organization_id = s.organization_id
+         AND o.id = s.offer_id
         JOIN promotion_offer_version v
-          ON v.tenant_id = s.tenant_id AND v.id = s.offer_version_id
+          ON v.tenant_id = s.tenant_id
+         AND v.organization_id = s.organization_id
+         AND v.id = s.offer_version_id
         WHERE s.id = $1 AND s.tenant_id = $2 AND s.organization_id = $3 AND s.status = 'active'
         "#,
     )
@@ -845,7 +858,7 @@ async fn create_code_batch_postgres(
             .await
             .map_err(|error| code_insert_error(error))?;
     }
-    sqlx::query("UPDATE promotion_code_batch SET generated_quantity=requested_quantity,status='ready',updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND tenant_id=$2").bind(batch_id.to_string()).bind(scope.tenant_id.to_string()).execute(&mut *tx).await.map_err(|error|storage("complete code batch",error))?;
+    sqlx::query("UPDATE promotion_code_batch SET generated_quantity=requested_quantity,status='ready',updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND tenant_id=$2 AND organization_id=$3").bind(batch_id.to_string()).bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).execute(&mut *tx).await.map_err(|error|storage("complete code batch",error))?;
     tx.commit()
         .await
         .map_err(|error| storage("commit code generation", error))
@@ -1129,7 +1142,7 @@ async fn create_distribution_postgres(
             "coupon stock changed during distribution",
         ));
     }
-    sqlx::query("UPDATE promotion_distribution_task SET succeeded_quantity=requested_quantity,status='succeeded',completed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND tenant_id=$2").bind(task_id.to_string()).bind(scope.tenant_id.to_string()).execute(&mut *tx).await.map_err(|error|storage("complete distribution task",error))?;
+    sqlx::query("UPDATE promotion_distribution_task SET succeeded_quantity=requested_quantity,status='succeeded',completed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND tenant_id=$2 AND organization_id=$3").bind(task_id.to_string()).bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).execute(&mut *tx).await.map_err(|error|storage("complete distribution task",error))?;
     tx.commit()
         .await
         .map_err(|error| storage("commit coupon distribution", error))
@@ -1213,17 +1226,18 @@ async fn insert_distributed_coupon_postgres(
     sqlx::query(
         r#"
         INSERT INTO promotion_coupon_ledger_entry
-            (id,uuid,tenant_id,stock_id,user_coupon_id,offer_id,subject_type,subject_id,
+            (id,uuid,tenant_id,organization_id,stock_id,user_coupon_id,offer_id,subject_type,subject_id,
              direction,quantity_delta,balance_after,business_type,business_no,request_no,
              idempotency_key,source_type,source_id,trace_id,created_at)
         VALUES
-            ($1,$2,$3,$4,$5,$6,'user',$7,'debit',-1,$8,'distribution',$9,$10,$11,
-             'promotion_user_coupon',$12,'',CURRENT_TIMESTAMP)
+            ($1,$2,$3,$4,$5,$6,$7,'user',$8,'debit',-1,$9,'distribution',$10,$11,$12,
+             'promotion_user_coupon',$13,'',CURRENT_TIMESTAMP)
         "#,
     )
     .bind(generated_id())
     .bind(uuid())
     .bind(scope.tenant_id.to_string())
+    .bind(scope.organization_id.to_string())
     .bind(input.stock_id.to_string())
     .bind(coupon_id.as_str())
     .bind(offer_id.to_string())
@@ -1231,7 +1245,7 @@ async fn insert_distributed_coupon_postgres(
     .bind(balance_after)
     .bind(task_id.to_string())
     .bind(&request_no)
-    .bind(format!("ledger:{item_key}"))
+    .bind(format!("ledger:{}:{item_key}", scope.organization_id))
     .bind(coupon_id.as_str())
     .execute(&mut **tx)
     .await
@@ -1323,8 +1337,8 @@ pub(crate) async fn list_coupon_ledger(
     let columns="l.id,l.stock_id,l.user_coupon_id,l.offer_id,l.subject_id,l.direction,l.quantity_delta,l.balance_after,l.business_type,l.business_no,CAST(l.created_at AS TEXT) AS created_at";
     let (total_items, rows) = match pool {
         AdminPool::Postgres(pool) => {
-            let total=sqlx::query_scalar::<_,i64>("SELECT COUNT(*) FROM promotion_coupon_ledger_entry l JOIN promotion_coupon_stock s ON s.tenant_id=l.tenant_id AND s.id=l.stock_id WHERE l.tenant_id=$1 AND s.organization_id=$2 AND ($3='%%' OR LOWER(l.business_no) LIKE $3 OR LOWER(l.business_type) LIKE $3 OR CAST(l.subject_id AS TEXT) LIKE $3)").bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).bind(&search).fetch_one(pool).await.map_err(|error|storage("list coupon ledger",error))?;
-            let sql=format!("SELECT {columns} FROM promotion_coupon_ledger_entry l JOIN promotion_coupon_stock s ON s.tenant_id=l.tenant_id AND s.id=l.stock_id WHERE l.tenant_id=$1 AND s.organization_id=$2 AND ($3='%%' OR LOWER(l.business_no) LIKE $3 OR LOWER(l.business_type) LIKE $3 OR CAST(l.subject_id AS TEXT) LIKE $3) ORDER BY l.created_at DESC, l.id DESC LIMIT $4 OFFSET $5");
+            let total=sqlx::query_scalar::<_,i64>("SELECT COUNT(*) FROM promotion_coupon_ledger_entry l JOIN promotion_coupon_stock s ON s.tenant_id=l.tenant_id AND s.organization_id=l.organization_id AND s.id=l.stock_id WHERE l.tenant_id=$1 AND l.organization_id=$2 AND ($3='%%' OR LOWER(l.business_no) LIKE $3 OR LOWER(l.business_type) LIKE $3 OR CAST(l.subject_id AS TEXT) LIKE $3)").bind(scope.tenant_id.to_string()).bind(scope.organization_id.to_string()).bind(&search).fetch_one(pool).await.map_err(|error|storage("list coupon ledger",error))?;
+            let sql=format!("SELECT {columns} FROM promotion_coupon_ledger_entry l JOIN promotion_coupon_stock s ON s.tenant_id=l.tenant_id AND s.organization_id=l.organization_id AND s.id=l.stock_id WHERE l.tenant_id=$1 AND l.organization_id=$2 AND ($3='%%' OR LOWER(l.business_no) LIKE $3 OR LOWER(l.business_type) LIKE $3 OR CAST(l.subject_id AS TEXT) LIKE $3) ORDER BY l.created_at DESC, l.id DESC LIMIT $4 OFFSET $5");
             let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(scope.tenant_id.to_string())
                 .bind(scope.organization_id.to_string())
@@ -1648,7 +1662,7 @@ pub(crate) async fn void_user_coupon(
 /// promotion shapes normalize to `YYYY-MM-DDTHH:MM:SS.sssZ`), and the "later than
 /// now" decision is taken by the database, never by the Rust clock:
 /// `($new)::timestamptz > CURRENT_TIMESTAMP`. A coupon without a previous
-/// `expires_at` is allowed — extending re-arms it with a bound.
+/// `expires_at` is allowed 鈥?extending re-arms it with a bound.
 ///
 /// `user_coupons.extend` carries the old and new expiry in `detail_json`, and is
 /// written before the mutation in the same transaction.
@@ -1753,8 +1767,8 @@ pub(crate) async fn extend_user_coupon(
 /// `code_type`, validity window, and `max_claims`.
 ///
 /// Ordering inside the single transaction: read + guard, then the `codes.reissue`
-/// evidence row, then the disable, then the insert. Any failure — including an
-/// explicit code colliding on `uk_promotion_code_hash` — rolls the whole
+/// evidence row, then the disable, then the insert. Any failure 鈥?including an
+/// explicit code colliding on `uk_promotion_code_hash` 鈥?rolls the whole
 /// replacement back, so neither half can commit alone and no evidence row
 /// survives a mutation that did not happen.
 ///
@@ -1778,7 +1792,7 @@ pub(crate) async fn reissue_code(
     // outer join cannot be locked), so the guard decision and both mutations
     // cannot be split by a concurrent claim.
     let row = sqlx::query(
-        "SELECT c.status, c.claimed_quantity, c.stock_id, c.offer_id, c.offer_version_id, c.code_batch_id, c.code_type, c.max_claims, CAST(c.starts_at AS TEXT) AS starts_at, CAST(c.expires_at AS TEXT) AS expires_at, b.code_prefix AS batch_code_prefix, b.code_length AS batch_code_length FROM promotion_code c LEFT JOIN promotion_code_batch b ON b.tenant_id = c.tenant_id AND b.id = c.code_batch_id WHERE c.id=$1 AND c.tenant_id=$2 AND c.organization_id=$3 FOR UPDATE OF c",
+        "SELECT c.status, c.claimed_quantity, c.stock_id, c.offer_id, c.offer_version_id, c.code_batch_id, c.code_type, c.max_claims, CAST(c.starts_at AS TEXT) AS starts_at, CAST(c.expires_at AS TEXT) AS expires_at, b.code_prefix AS batch_code_prefix, b.code_length AS batch_code_length FROM promotion_code c LEFT JOIN promotion_code_batch b ON b.tenant_id = c.tenant_id AND b.organization_id = c.organization_id AND b.id = c.code_batch_id WHERE c.id=$1 AND c.tenant_id=$2 AND c.organization_id=$3 FOR UPDATE OF c",
     )
     .bind(code_id.as_str())
     .bind(scope.tenant_id.to_string())
@@ -2025,6 +2039,7 @@ pub(crate) async fn settle_discount_application(
                 BudgetTransfer::Settle,
                 account_id,
                 scope.tenant_id,
+                scope.organization_id,
                 amount_minor,
                 &now,
             )
@@ -2133,6 +2148,7 @@ pub(crate) async fn release_discount_application(
                 BudgetTransfer::Release,
                 account_id,
                 scope.tenant_id,
+                scope.organization_id,
                 amount_minor,
                 &now,
             )
@@ -2211,21 +2227,23 @@ async fn transfer_reserved_budget(
     transfer: BudgetTransfer,
     budget_account_id: &str,
     tenant_id: i64,
+    organization_id: i64,
     amount_minor: i64,
     now: &str,
 ) -> Result<BudgetBalances, CommerceServiceError> {
     let sql = match transfer {
         BudgetTransfer::Settle => {
-            "UPDATE promotion_budget_account SET reserved_amount_minor = reserved_amount_minor - $1, used_amount_minor = used_amount_minor + $1, version = version + 1, updated_at = $4 WHERE id = $2 AND tenant_id = $3 AND status = 'active' AND reserved_amount_minor >= $1 RETURNING available_amount_minor, reserved_amount_minor, used_amount_minor, currency_code"
+            "UPDATE promotion_budget_account SET reserved_amount_minor = reserved_amount_minor - $1, used_amount_minor = used_amount_minor + $1, version = version + 1, updated_at = $5 WHERE id = $2 AND tenant_id = $3 AND organization_id = $4 AND status = 'active' AND reserved_amount_minor >= $1 RETURNING available_amount_minor, reserved_amount_minor, used_amount_minor, currency_code"
         }
         BudgetTransfer::Release => {
-            "UPDATE promotion_budget_account SET available_amount_minor = available_amount_minor + $1, reserved_amount_minor = reserved_amount_minor - $1, version = version + 1, updated_at = $4 WHERE id = $2 AND tenant_id = $3 AND status = 'active' AND reserved_amount_minor >= $1 RETURNING available_amount_minor, reserved_amount_minor, used_amount_minor, currency_code"
+            "UPDATE promotion_budget_account SET available_amount_minor = available_amount_minor + $1, reserved_amount_minor = reserved_amount_minor - $1, version = version + 1, updated_at = $5 WHERE id = $2 AND tenant_id = $3 AND organization_id = $4 AND status = 'active' AND reserved_amount_minor >= $1 RETURNING available_amount_minor, reserved_amount_minor, used_amount_minor, currency_code"
         }
     };
     let row = sqlx::query(sql)
         .bind(amount_minor)
         .bind(budget_account_id)
         .bind(tenant_id.to_string())
+        .bind(organization_id.to_string())
         .bind(now)
         .fetch_optional(&mut **tx)
         .await
@@ -2285,6 +2303,7 @@ async fn insert_budget_ledger_entry(
     .bind(crate::postgres_promotion::stable_storage_id(&[
         "budget-ledger",
         &scope.tenant_id.to_string(),
+        &scope.organization_id.to_string(),
         transfer.direction(),
         application_id.unwrap_or(budget_account_id),
     ]))
@@ -2353,10 +2372,11 @@ pub(crate) async fn update_audit_subject_count(
     scope: &PromotionAdminScope,
     subject_count: i64,
 ) -> Result<(), CommerceServiceError> {
-    sqlx::query("UPDATE promotion_audit_event SET subject_count=$1 WHERE id=$2 AND tenant_id=$3")
+    sqlx::query("UPDATE promotion_audit_event SET subject_count=$1 WHERE id=$2 AND tenant_id=$3 AND organization_id=$4")
         .bind(subject_count)
         .bind(audit_id)
         .bind(scope.tenant_id.to_string())
+        .bind(scope.organization_id.to_string())
         .execute(&mut **tx)
         .await
         .map_err(|error| storage("update promotion audit event", error))?;
@@ -3500,7 +3520,7 @@ mod tests {
             );
         }
 
-        // Settle moves reserved→used, release reserved→available; both through
+        // Settle moves reserved鈫抲sed, release reserved鈫抋vailable; both through
         // the same guarded transfer helper and ledger writer.
         for marker in [
             "pub(crate) async fn settle_discount_application",

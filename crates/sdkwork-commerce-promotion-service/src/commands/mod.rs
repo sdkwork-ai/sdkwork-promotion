@@ -1,8 +1,8 @@
-#[derive(Clone, Debug, Eq, PartialEq)]
+﻿#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClaimPromotionUserCouponCommand {
     pub idempotency_key: String,
     pub offer_id: String,
-    pub organization_id: Option<String>,
+    pub organization_id: String,
     pub owner_user_id: String,
     pub request_no: String,
     pub tenant_id: String,
@@ -26,10 +26,7 @@ impl ClaimPromotionUserCouponCommand {
         Ok(Self {
             idempotency_key: idempotency_key.trim().to_string(),
             offer_id: offer_id.trim().to_string(),
-            organization_id: organization_id
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_string),
+            organization_id: crate::validation::require_organization_id(organization_id)?,
             owner_user_id: owner_user_id.trim().to_string(),
             request_no: request_no.trim().to_string(),
             tenant_id: tenant_id.trim().to_string(),
@@ -42,7 +39,7 @@ pub struct ApplyPromotionDiscountCommand {
     pub city_code: Option<String>,
     pub idempotency_key: String,
     pub order_id: String,
-    pub organization_id: Option<String>,
+    pub organization_id: String,
     pub owner_user_id: String,
     pub request_no: String,
     pub tenant_id: String,
@@ -70,10 +67,7 @@ impl ApplyPromotionDiscountCommand {
             idempotency_key: idempotency_key.trim().to_string(),
             city_code: None,
             order_id: order_id.trim().to_string(),
-            organization_id: organization_id
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_string),
+            organization_id: crate::validation::require_organization_id(organization_id)?,
             owner_user_id: owner_user_id.trim().to_string(),
             request_no: request_no.trim().to_string(),
             tenant_id: tenant_id.trim().to_string(),
@@ -94,7 +88,7 @@ impl ApplyPromotionDiscountCommand {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReversePromotionDiscountCommand {
     pub idempotency_key: String,
-    pub organization_id: Option<String>,
+    pub organization_id: String,
     pub owner_user_id: String,
     pub reason: Option<String>,
     pub request_no: String,
@@ -120,10 +114,7 @@ impl ReversePromotionDiscountCommand {
 
         Ok(Self {
             idempotency_key: idempotency_key.trim().to_string(),
-            organization_id: organization_id
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_string),
+            organization_id: crate::validation::require_organization_id(organization_id)?,
             owner_user_id: owner_user_id.trim().to_string(),
             reason: reason
                 .map(str::trim)
@@ -141,7 +132,7 @@ pub struct PromotionCodeRedemptionCommand {
     pub city_code: Option<String>,
     pub code: String,
     pub idempotency_key: String,
-    pub organization_id: Option<String>,
+    pub organization_id: String,
     pub owner_user_id: String,
     pub request_no: String,
     pub tenant_id: String,
@@ -166,10 +157,7 @@ impl PromotionCodeRedemptionCommand {
             city_code: None,
             code: code.trim().to_string(),
             idempotency_key: idempotency_key.trim().to_string(),
-            organization_id: organization_id
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_string),
+            organization_id: crate::validation::require_organization_id(organization_id)?,
             owner_user_id: owner_user_id.trim().to_string(),
             request_no: request_no.trim().to_string(),
             tenant_id: tenant_id.trim().to_string(),
@@ -197,7 +185,7 @@ impl PromotionCodeRedemptionCommand {
 pub struct ReversePromotionCodeRedemptionForOrderCommand {
     pub idempotency_key: String,
     pub order_id: String,
-    pub organization_id: Option<String>,
+    pub organization_id: String,
     pub owner_user_id: String,
     pub reason: Option<String>,
     pub request_no: String,
@@ -228,10 +216,7 @@ impl ReversePromotionCodeRedemptionForOrderCommand {
         Ok(Self {
             idempotency_key: idempotency_key.trim().to_string(),
             order_id: order_id.trim().to_string(),
-            organization_id: organization_id
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_string),
+            organization_id: crate::validation::require_organization_id(organization_id)?,
             owner_user_id: owner_user_id.trim().to_string(),
             reason: reason
                 .map(str::trim)
@@ -247,20 +232,20 @@ impl ReversePromotionCodeRedemptionForOrderCommand {
     }
 }
 
-/// 开通会员卡（订阅权益券兑现时创建独立会员卡载体）。
+/// 寮€閫氫細鍛樺崱锛堣闃呮潈鐩婂埜鍏戠幇鏃跺垱寤虹嫭绔嬩細鍛樺崱杞戒綋锛夈€?
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GrantMemberCardCommand {
     pub idempotency_key: String,
     pub offer_id: String,
     pub offer_version_id: String,
-    pub organization_id: Option<String>,
+    pub organization_id: String,
     pub owner_user_id: String,
     pub period: crate::PromotionSubscriptionPeriod,
     pub duration_days: i64,
     pub daily_quota: i64,
     pub total_quota: i64,
     pub request_no: String,
-    /// 可选排期生效时间（ISO）；为空或已到时立即生效。
+    /// 鍙€夋帓鏈熺敓鏁堟椂闂达紙ISO锛夛紱涓虹┖鎴栧凡鍒版椂绔嬪嵆鐢熸晥銆?
     pub starts_at: Option<String>,
     pub tenant_id: String,
     pub user_coupon_id: String,
@@ -295,10 +280,7 @@ impl GrantMemberCardCommand {
             idempotency_key: idempotency_key.trim().to_string(),
             offer_id: offer_id.trim().to_string(),
             offer_version_id: offer_version_id.trim().to_string(),
-            organization_id: organization_id
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_string),
+            organization_id: crate::validation::require_organization_id(organization_id)?,
             owner_user_id: owner_user_id.trim().to_string(),
             period,
             duration_days,
@@ -315,13 +297,13 @@ impl GrantMemberCardCommand {
     }
 }
 
-/// 消耗会员卡额度（校验每日限额与总额度，幂等）。
+/// 娑堣€椾細鍛樺崱棰濆害锛堟牎楠屾瘡鏃ラ檺棰濅笌鎬婚搴︼紝骞傜瓑锛夈€?
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConsumeMemberCardCommand {
     pub amount: i64,
     pub card_id: String,
     pub idempotency_key: String,
-    pub organization_id: Option<String>,
+    pub organization_id: String,
     pub owner_user_id: String,
     pub request_no: String,
     pub source_id: Option<String>,
@@ -356,10 +338,7 @@ impl ConsumeMemberCardCommand {
             amount,
             card_id: card_id.trim().to_string(),
             idempotency_key: idempotency_key.trim().to_string(),
-            organization_id: organization_id
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_string),
+            organization_id: crate::validation::require_organization_id(organization_id)?,
             owner_user_id: owner_user_id.trim().to_string(),
             request_no: request_no.trim().to_string(),
             source_id: source_id.map(str::trim).filter(|value| !value.is_empty()).map(str::to_string),
@@ -392,7 +371,7 @@ mod tests {
             "idem-1",
         )
         .is_ok());
-        // 总额度超过每日额度 × 天数
+        // 鎬婚搴﹁秴杩囨瘡鏃ラ搴?脳 澶╂暟
         assert!(GrantMemberCardCommand::new(
             "tenant-1",
             None,
@@ -409,7 +388,7 @@ mod tests {
             "idem-1",
         )
         .is_err());
-        // 每日额度为 0
+        // 姣忔棩棰濆害涓?0
         assert!(GrantMemberCardCommand::new(
             "tenant-1",
             None,

@@ -1,4 +1,4 @@
-//! Promotion time-window SQL instant handling.
+﻿//! Promotion time-window SQL instant handling.
 //!
 //! Promotion rows persist time windows (`starts_at`, `ends_at`, `expires_at`,
 //! `claim_starts_at`, `claim_ends_at`, `valid_from`, ...) as `TEXT`. Two shapes
@@ -109,7 +109,7 @@ pub(crate) fn required_instant(
 /// predicate to the client error for an extension target.
 ///
 /// The comparison itself is `(<canonical>)::timestamptz > CURRENT_TIMESTAMP`
-/// inside the mutation statement — never a Rust `SystemTime` read — so a skewed
+/// inside the mutation statement 鈥?never a Rust `SystemTime` read 鈥?so a skewed
 /// application process can never extend a coupon into the past. This helper only
 /// turns the authoritative boolean into the wire error.
 pub(crate) fn extension_future_decision(
