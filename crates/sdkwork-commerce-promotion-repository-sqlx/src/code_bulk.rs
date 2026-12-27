@@ -89,7 +89,7 @@ fn add_filters(
         }
     }
     if let Some(usage) = query.usage_status.as_deref().filter(|_| code) {
-        let used = "EXISTS (SELECT 1 FROM promotion_code_redemption_attempt a WHERE a.tenant_id = p.tenant_id AND a.code_id = p.id AND a.outcome = 'succeeded')";
+        let used = "EXISTS (SELECT 1 FROM promotion_code_redemption_attempt a WHERE a.tenant_id = p.tenant_id AND a.organization_id = p.organization_id AND a.code_id = p.id AND a.outcome = 'succeeded')";
         builder.push(match usage {
             "used" => format!(" AND {used}"),
             "claimed" => format!(" AND p.claimed_quantity > 0 AND NOT {used}"),
@@ -105,7 +105,7 @@ pub(crate) async fn list_pool_codes(
 ) -> Result<PromotionAdminPage<PromotionCodeItem>, CommerceServiceError> {
     let mut count = QueryBuilder::new("SELECT COUNT(*) FROM promotion_code p");
     add_filters(&mut count, PoolKind::Code, scope, query);
-    let mut page = QueryBuilder::new("SELECT p.id, p.stock_id, p.offer_id, p.code_no, p.promotion_code, p.code_type, p.max_claims, p.claimed_quantity, CAST(p.starts_at AS TEXT) AS starts_at, CAST(p.expires_at AS TEXT) AS expires_at, p.status, (SELECT MAX(a.occurred_at) FROM promotion_code_redemption_attempt a WHERE a.tenant_id = p.tenant_id AND a.code_id = p.id AND a.outcome = 'succeeded') AS used_at FROM promotion_code p");
+    let mut page = QueryBuilder::new("SELECT p.id, p.stock_id, p.offer_id, p.code_no, p.promotion_code, p.code_type, p.max_claims, p.claimed_quantity, CAST(p.starts_at AS TEXT) AS starts_at, CAST(p.expires_at AS TEXT) AS expires_at, p.status, (SELECT MAX(a.occurred_at) FROM promotion_code_redemption_attempt a WHERE a.tenant_id = p.tenant_id AND a.organization_id = p.organization_id AND a.code_id = p.id AND a.outcome = 'succeeded') AS used_at FROM promotion_code p");
     add_filters(&mut page, PoolKind::Code, scope, query);
     page.push(" ORDER BY p.created_at DESC, p.id DESC LIMIT ")
         .push_bind(query.page_size)

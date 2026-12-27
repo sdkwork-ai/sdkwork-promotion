@@ -201,7 +201,7 @@ impl OfferRedemptionScope {
 
     fn ensure_organization_allowed(
         &self,
-        current_organization_id: Option<&str>,
+        current_organization_id: &str,
     ) -> Result<(), CommerceServiceError> {
         let config = self.config()?;
         if config.organization_allows(&self.owner_organization_id, current_organization_id) {
@@ -219,7 +219,7 @@ impl OfferRedemptionScope {
 
     fn ensure_redemption_allowed(
         &self,
-        current_organization_id: Option<&str>,
+        current_organization_id: &str,
         city_code: Option<&str>,
     ) -> Result<(), CommerceServiceError> {
         self.ensure_organization_allowed(current_organization_id)?;
@@ -6147,7 +6147,7 @@ mod tests {
     }
 
     fn diagnostic_error(
-        current_organization_id: Option<&str>,
+        current_organization_id: &str,
         availability: Option<&PromotionCodeAvailability>,
     ) -> CommerceServiceError {
         stamp_redemption_failure(
@@ -6158,7 +6158,7 @@ mod tests {
 
     #[test]
     fn missing_or_foreign_scope_codes_get_a_precise_coupon_failure() {
-        let unknown = diagnostic_error(Some("org-current"), None);
+        let unknown = diagnostic_error("org-current", None);
         assert_eq!(
             unknown.promotion_code_redemption_failure(),
             Some(PromotionCodeRedemptionFailure::CodeUnavailable)
@@ -6167,7 +6167,7 @@ mod tests {
         let mut foreign = available_code_fixture();
         foreign.scope.mode = "SPECIFIED_ORGANIZATIONS".to_owned();
         foreign.scope.organization_ids_json = "[\"org-other\"]".to_owned();
-        let mismatch = diagnostic_error(Some("org-current"), Some(&foreign));
+        let mismatch = diagnostic_error("org-current", Some(&foreign));
         assert_eq!(
             mismatch.message(),
             "promotion code belongs to a different organization"
@@ -6177,17 +6177,17 @@ mod tests {
             Some(PromotionCodeRedemptionFailure::CodeOrganizationMismatch)
         );
 
-        // A GLOBAL coupon owned by any organization is redeemable from the
-        // platform organization `0`; ownership must not become a restriction.
+        // Exact owner scope is mandatory: another organization or the
+        // tenant-global plane never redeems an organization-owned coupon.
         let mut shared = available_code_fixture();
         shared.scope.owner_organization_id = "0".to_owned();
         assert_eq!(
-            diagnostic_error(None, Some(&shared)).promotion_code_redemption_failure(),
-            Some(PromotionCodeRedemptionFailure::CodeUnavailable)
+            diagnostic_error("org-current", Some(&shared))
+                .promotion_code_redemption_failure(),
+            Some(PromotionCodeRedemptionFailure::CodeOrganizationMismatch)
         );
         assert_eq!(
-            diagnostic_error(Some("org-current"), Some(&shared))
-                .promotion_code_redemption_failure(),
+            diagnostic_error("0", Some(&shared)).promotion_code_redemption_failure(),
             Some(PromotionCodeRedemptionFailure::CodeUnavailable)
         );
     }
@@ -6207,37 +6207,35 @@ mod tests {
     }
 
     #[test]
-    fn organization_created_global_coupon_is_redeemable_by_tenant_scope() {
-        // Regression: the issuer used to be treated as the only allowed
-        // redemption organization, so an organization-created coupon was
-        // rejected for organization_id=0 ("promotion code is invalid or
-        // unavailable"). Ownership and redemption scope are now separate.
+    fn organization_created_global_coupon_is_exact_owner_scoped() {
+        // Exact owner scope is mandatory even for legacy GLOBAL redemption
+        // scope: another organization or the tenant-global plane never redeems
+        // another owner's coupon.
         let scope = offer_scope_fixture(
             "390920000000000001",
             "GLOBAL",
             "[]",
             "[]",
         );
-        assert!(scope.ensure_redemption_allowed(None, None).is_ok());
         assert!(scope
-            .ensure_redemption_allowed(Some("0"), None)
+            .ensure_redemption_allowed("390920000000000001", None)
             .is_ok());
+        assert!(scope.ensure_redemption_allowed("0", None).is_err());
         assert!(scope
-            .ensure_redemption_allowed(Some("another-org"), None)
-            .is_ok());
+            .ensure_redemption_allowed("another-org", None)
+            .is_err());
     }
 
     #[test]
-    fn redemption_queries_decouple_offer_scope_from_issuer_organization() {
+    fn redemption_queries_require_exact_owner_scope() {
         let sql = redeem_load_sql(REDEEM_BY_HASH_PREDICATE);
         assert!(sql.contains("redemption_scope"));
         assert!(sql.contains("redemption_organization_ids_json"));
         assert!(sql.contains("redemption_city_codes_json"));
+        assert!(sql.contains("pc.organization_id = CAST($2 AS TEXT)"));
         assert!(
-            !sql.contains(
-                "AND ((pc.organization_id = CAST($2 AS TEXT)) OR (pc.organization_id = '0' AND $2 IS NULL))"
-            ),
-            "redemption lookup must not equate the issuer with the only allowed organization"
+            !sql.contains("OR (pc.organization_id = '0' AND $2 IS NULL)"),
+            "redemption lookup must require exact owner scope"
         );
         let source = include_str!("postgres_promotion.rs");
         let guard = section_until(
@@ -6246,10 +6244,7 @@ mod tests {
             "/// True when this subject already holds a redeemed coupon",
         );
         assert!(guard.contains("ensure_redemption_allowed"));
-        let predicate = offer_visible_to_organization_sql("o", "$2");
-        assert!(predicate.contains("GLOBAL"));
-        assert!(predicate.contains("CURRENT_ORGANIZATION"));
-        assert!(predicate.contains("SPECIFIED_ORGANIZATIONS"));
+        assert!(!source.contains("offer_visible_to_organization_sql"));
     }
 
     #[test]
@@ -6261,10 +6256,10 @@ mod tests {
             "[]",
         );
         assert!(current
-            .ensure_redemption_allowed(Some("org-owner"), None)
+            .ensure_redemption_allowed("org-owner", None)
             .is_ok());
         let denied = current
-            .ensure_redemption_allowed(Some("0"), None)
+            .ensure_redemption_allowed("0", None)
             .expect_err("organization 0 is outside CURRENT_ORGANIZATION");
         assert_eq!(
             denied.promotion_code_redemption_failure(),
@@ -6274,17 +6269,17 @@ mod tests {
         let specified = offer_scope_fixture(
             "org-owner",
             "SPECIFIED_ORGANIZATIONS",
-            "[\"0\",\"org-market\"]",
+            "[\"org-owner\",\"org-market\"]",
             "[]",
         );
         assert!(specified
-            .ensure_redemption_allowed(Some("0"), None)
+            .ensure_redemption_allowed("org-owner", None)
             .is_ok());
         assert!(specified
-            .ensure_redemption_allowed(Some("org-market"), None)
-            .is_ok());
+            .ensure_redemption_allowed("org-market", None)
+            .is_err());
         assert!(specified
-            .ensure_redemption_allowed(Some("org-other"), None)
+            .ensure_redemption_allowed("org-other", None)
             .is_err());
 
         let city_scoped = offer_scope_fixture(
@@ -6294,24 +6289,24 @@ mod tests {
             "[\"110000\",\"SHANGHAI\"]",
         );
         let missing_city = city_scoped
-            .ensure_redemption_allowed(Some("0"), None)
+            .ensure_redemption_allowed("org-owner", None)
             .expect_err("city-restricted coupon needs a city");
         assert_eq!(
             missing_city.promotion_code_redemption_failure(),
             Some(PromotionCodeRedemptionFailure::CityRequired)
         );
         let wrong_city = city_scoped
-            .ensure_redemption_allowed(Some("0"), Some("330100"))
+            .ensure_redemption_allowed("org-owner", Some("330100"))
             .expect_err("unsupported city must be rejected");
         assert_eq!(
             wrong_city.promotion_code_redemption_failure(),
             Some(PromotionCodeRedemptionFailure::CityNotEligible)
         );
         assert!(city_scoped
-            .ensure_redemption_allowed(Some("0"), Some("shanghai"))
+            .ensure_redemption_allowed("org-owner", Some("shanghai"))
             .is_ok());
         assert!(city_scoped
-            .ensure_redemption_allowed(Some("0"), Some("110000"))
+            .ensure_redemption_allowed("org-owner", Some("110000"))
             .is_ok());
     }
 
@@ -6320,7 +6315,7 @@ mod tests {
         let mut disabled = available_code_fixture();
         disabled.code_status = "voided".to_owned();
         assert_eq!(
-            diagnostic_error(Some("org-current"), Some(&disabled))
+            diagnostic_error("org-current", Some(&disabled))
                 .promotion_code_redemption_failure(),
             Some(PromotionCodeRedemptionFailure::CodeDisabled)
         );
@@ -6328,7 +6323,7 @@ mod tests {
         let mut not_started = available_code_fixture();
         not_started.code_started = false;
         assert_eq!(
-            diagnostic_error(Some("org-current"), Some(&not_started))
+            diagnostic_error("org-current", Some(&not_started))
                 .promotion_code_redemption_failure(),
             Some(PromotionCodeRedemptionFailure::CodeNotStarted)
         );
@@ -6336,7 +6331,7 @@ mod tests {
         let mut expired_window = available_code_fixture();
         expired_window.offer_not_ended = false;
         assert_eq!(
-            diagnostic_error(Some("org-current"), Some(&expired_window))
+            diagnostic_error("org-current", Some(&expired_window))
                 .promotion_code_redemption_failure(),
             Some(PromotionCodeRedemptionFailure::CodeExpired)
         );
@@ -6344,7 +6339,7 @@ mod tests {
         let mut expired_status = available_code_fixture();
         expired_status.code_status = "expired".to_owned();
         assert_eq!(
-            diagnostic_error(Some("org-current"), Some(&expired_status))
+            diagnostic_error("org-current", Some(&expired_status))
                 .promotion_code_redemption_failure(),
             Some(PromotionCodeRedemptionFailure::CodeExpired)
         );
@@ -6355,12 +6350,12 @@ mod tests {
         let source = include_str!("postgres_promotion.rs");
         // 娑堣€楁墸鍑忓繀椤诲甫鎬婚搴﹀師瀛愬畧鍗?
         assert!(source.contains("UPDATE promotion_member_card"));
-        assert!(source.contains("total_used + $3 <= total_quota"));
+        assert!(source.contains("total_used + $4 <= total_quota"));
         // 娑堣€楁祦姘村繀椤诲甫骞傜瓑閿敮涓€绾︽潫
         assert!(source.contains("INSERT INTO promotion_member_card_consumption"));
         assert!(source.contains("idempotency_key"));
         // 寮€鍗″繀椤绘寜鍒稿箓绛夛紙ON CONFLICT (tenant_id, user_coupon_id)锛?
-        assert!(source.contains("ON CONFLICT (tenant_id, user_coupon_id) DO NOTHING"));
+        assert!(source.contains("ON CONFLICT (tenant_id, organization_id, user_coupon_id) DO NOTHING"));
         // 鍏戞崲鍒嗗彂蹇呴』瑙ｆ瀽鏉冪泭瑙勫垯
         assert!(source.contains("credit_coupon_benefit_in_tx"));
         assert!(source.contains("grant_member_card_in_tx"));
@@ -6475,6 +6470,7 @@ mod tests {
             "id",
             "uuid",
             "tenant_id",
+            "organization_id",
             "stock_id",
             "user_coupon_id",
             "offer_id",
@@ -6501,7 +6497,6 @@ mod tests {
         // have them, so naming them aborted every claim with `undefined_column`.
         assert!(!columns.contains("ledger_no"), "unknown column ledger_no: {columns}");
         assert!(!columns.contains("updated_at"), "unknown column updated_at: {columns}");
-        assert!(!columns.contains("organization_id"), "unknown column organization_id: {columns}");
 
         assert!(body.contains(".bind(sdkwork_utils_rust::uuid())"));
         assert!(body.contains(".bind(claim_coupon_ledger_no(command))"));
@@ -6510,19 +6505,40 @@ mod tests {
     }
 
     #[test]
-    fn organization_binding_maps_absent_organization_to_platform_sentinel() {
-        // `organization_id` columns are TEXT NOT NULL DEFAULT '0'; the read
-        // predicates treat the same '0' as platform scope.
-        assert_eq!(organization_binding(None), "0");
-        assert_eq!(organization_binding(Some("org-1")), "org-1");
+    fn organization_scope_helper_requires_a_concrete_value() {
+        // Missing/blank organization scope fails closed; only an explicitly
+        // resolved scope (`"0"` for TENANT, positive id for ORGANIZATION) binds.
+        assert!(require_organization_scope(None).is_err());
+        assert!(require_organization_scope(Some("   ")).is_err());
+        assert_eq!(require_organization_scope(Some("0")).expect("tenant scope"), "0");
+        assert_eq!(
+            require_organization_scope(Some(" org-1 ")).expect("organization scope"),
+            "org-1"
+        );
         assert_eq!(PLATFORM_ORGANIZATION_ID, "0");
+    }
+
+    #[test]
+    fn promotion_sources_never_use_optional_organization_sentinel_predicates() {
+        let source = include_str!("postgres_promotion.rs");
+        for forbidden in [
+            ["organization_", "binding("].concat(),
+            ["organization_id = '0' AND ", "$"].concat(),
+            ["OR (organization_id = '0' AND ", "$"].concat(),
+            ["organization_id.as_deref()"].concat(),
+        ] {
+            assert!(
+                !source.contains(forbidden.as_str()),
+                "optional organization sentinel predicate came back: {forbidden}"
+            );
+        }
+        assert!(source.contains("AND c.organization_id = CAST($2 AS TEXT)"));
+        assert!(source.contains("AND o.organization_id = CAST($2 AS TEXT)"));
     }
 
     #[test]
     fn inserts_never_bind_a_null_organization() {
         let source = include_str!("postgres_promotion.rs");
-        // Assemble the needles at runtime so this test cannot match its own
-        // source text.
         let command_bind = [".bind(command.", "organization_id.as_deref())"].concat();
         let subject_bind = [".bind(subject.", "organization_id)"].concat();
         for chunk in source.split("INSERT INTO ").skip(1) {
@@ -6530,11 +6546,26 @@ mod tests {
             let statement = chunk.split(".execute(").next().unwrap_or(chunk);
             assert!(
                 !statement.contains(&command_bind),
-                "INSERT binds a nullable organization directly; use organization_binding(...): {statement}"
+                "INSERT binds a nullable organization directly: {statement}"
             );
             assert!(
                 !statement.contains(&subject_bind),
-                "INSERT binds a nullable organization directly; use organization_binding(...): {statement}"
+                "INSERT binds a nullable organization directly: {statement}"
+            );
+        }
+        // Every INSERT in this repository file carries organization_id
+        // explicitly in its column list.
+        for chunk in source.split("INSERT INTO ").skip(1) {
+            let statement = chunk.split(".execute(").next().unwrap_or(chunk);
+            let open = statement.find('(').expect("INSERT column list must open");
+            let close = statement[open..]
+                .find(')')
+                .map(|offset| open + offset)
+                .expect("INSERT column list must close");
+            let columns = &statement[open + 1..close];
+            assert!(
+                columns.split(',').any(|name| name.trim() == "organization_id"),
+                "INSERT must list organization_id explicitly: {statement}"
             );
         }
     }
@@ -8457,6 +8488,7 @@ async fn release_stale_discount_applications_in_tx(
                        SELECT l.amount_minor
                        FROM promotion_budget_ledger_entry l
                        WHERE l.tenant_id = e.tenant_id
+                         AND l.organization_id = e.organization_id
                          AND l.application_id = e.id
                          AND l.direction = 'reserve'
                        ORDER BY l.occurred_at DESC, l.id DESC
@@ -8471,12 +8503,15 @@ async fn release_stale_discount_applications_in_tx(
                 version = b.version + 1,
                 updated_at = $1
             FROM (
-                SELECT budget_account_id, SUM(amount_minor) AS total_amount_minor
+                SELECT budget_account_id, tenant_id, organization_id,
+                       SUM(amount_minor) AS total_amount_minor
                 FROM reservations
                 WHERE budget_account_id IS NOT NULL AND amount_minor > 0
-                GROUP BY budget_account_id
+                GROUP BY budget_account_id, tenant_id, organization_id
             ) totals
             WHERE b.id = totals.budget_account_id
+              AND b.tenant_id = totals.tenant_id
+              AND b.organization_id = totals.organization_id
               AND b.reserved_amount_minor >= totals.total_amount_minor
             RETURNING b.id AS budget_account_id,
                       b.available_amount_minor AS available_after_minor,

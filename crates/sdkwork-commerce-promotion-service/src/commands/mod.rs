@@ -357,7 +357,7 @@ mod tests {
     fn grant_member_card_command_validates_quota_contract() {
         assert!(GrantMemberCardCommand::new(
             "tenant-1",
-            None,
+            Some("0"),
             "user-1",
             "offer-1",
             "offer-version-1",
@@ -374,7 +374,7 @@ mod tests {
         // 鎬婚搴﹁秴杩囨瘡鏃ラ搴?脳 澶╂暟
         assert!(GrantMemberCardCommand::new(
             "tenant-1",
-            None,
+            Some("0"),
             "user-1",
             "offer-1",
             "offer-version-1",
@@ -391,7 +391,7 @@ mod tests {
         // 姣忔棩棰濆害涓?0
         assert!(GrantMemberCardCommand::new(
             "tenant-1",
-            None,
+            Some("0"),
             "user-1",
             "offer-1",
             "offer-version-1",
@@ -411,7 +411,7 @@ mod tests {
     fn grant_member_card_command_accepts_optional_scheduled_start() {
         let command = GrantMemberCardCommand::new(
             "tenant-1",
-            None,
+            Some("0"),
             "user-1",
             "offer-1",
             "offer-version-1",
@@ -431,7 +431,7 @@ mod tests {
         );
         let immediate = GrantMemberCardCommand::new(
             "tenant-1",
-            None,
+            Some("0"),
             "user-1",
             "offer-1",
             "offer-version-1",
@@ -452,7 +452,7 @@ mod tests {
     fn consume_member_card_command_rejects_non_positive_amount() {
         assert!(ConsumeMemberCardCommand::new(
             "tenant-1",
-            None,
+            Some("0"),
             "user-1",
             "card-1",
             0,
@@ -464,7 +464,7 @@ mod tests {
         .is_err());
         assert!(ConsumeMemberCardCommand::new(
             "tenant-1",
-            None,
+            Some("0"),
             "user-1",
             "card-1",
             100,
@@ -474,6 +474,18 @@ mod tests {
             "idem-1",
         )
         .is_ok());
+        assert!(ConsumeMemberCardCommand::new(
+            "tenant-1",
+            None,
+            "user-1",
+            "card-1",
+            100,
+            Some("storage"),
+            Some("bucket-1"),
+            "req-1",
+            "idem-1",
+        )
+        .is_err());
     }
 
     #[test]
@@ -497,7 +509,7 @@ mod tests {
         // optional and a blank value is absent, never an identity.
         let located = ReversePromotionCodeRedemptionForOrderCommand::new(
             "tenant-1",
-            None,
+            Some("0"),
             "user-1",
             "order-1",
             Some("  "),
@@ -507,7 +519,7 @@ mod tests {
         )
         .expect("reversal command located by order");
         assert_eq!(located.user_coupon_id, None);
-        assert_eq!(located.organization_id, None);
+        assert_eq!(located.organization_id, "0");
         assert_eq!(located.reason, None);
 
         // A reversal cannot exist without the order or its idempotency key.
@@ -518,7 +530,7 @@ mod tests {
         ] {
             assert!(ReversePromotionCodeRedemptionForOrderCommand::new(
                 "tenant-1",
-                None,
+                Some("0"),
                 "user-1",
                 order_id,
                 None,
