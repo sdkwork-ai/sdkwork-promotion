@@ -6534,6 +6534,110 @@ mod tests {
         }
         assert!(source.contains("AND c.organization_id = CAST($2 AS TEXT)"));
         assert!(source.contains("AND o.organization_id = CAST($2 AS TEXT)"));
+        for (name, peer) in [
+            ("promotion_admin.rs", include_str!("promotion_admin.rs")),
+            (
+                "promotion_admin_management.rs",
+                include_str!("promotion_admin_management.rs"),
+            ),
+            ("code_bulk.rs", include_str!("code_bulk.rs")),
+            ("reports.rs", include_str!("reports.rs")),
+            (
+                "coupon_redemption_reversal.rs",
+                include_str!("coupon_redemption_reversal.rs"),
+            ),
+            ("redemption_attempt.rs", include_str!("redemption_attempt.rs")),
+        ] {
+            for forbidden in [
+                ["organization_", "binding("].concat(),
+                ["organization_id = '0' AND ", "$"].concat(),
+                ["OR (organization_id = '0' AND ", "$"].concat(),
+            ] {
+                assert!(
+                    !peer.contains(forbidden.as_str()),
+                    "{name} still contains an optional organization sentinel predicate: {forbidden}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn catalog_visibility_uses_exact_owner_scope_for_offers_campaigns_and_claims() {
+        let source = include_str!("postgres_promotion.rs");
+        let offer_catalog = section_until(
+            source,
+            "pub async fn list_promotion_offer_catalog(",
+            "/// Campaign landing-page read",
+        );
+        assert!(offer_catalog.contains("o.organization_id = CAST($2 AS TEXT)"));
+        assert!(offer_catalog.contains("st.organization_id = o.organization_id"));
+        assert!(offer_catalog.contains("v.organization_id = o.organization_id"));
+        assert!(!offer_catalog.contains("SPECIFIED_ORGANIZATIONS"));
+
+        let campaign_catalog = section_until(
+            source,
+            "pub async fn retrieve_promotion_campaign_catalog(",
+            "pub async fn summarize_asset_grants(",
+        );
+        assert!(campaign_catalog.contains("organization_id = CAST($3 AS TEXT)"));
+        assert!(campaign_catalog.contains("o.organization_id = CAST($2 AS TEXT)"));
+        assert!(campaign_catalog.contains("uc.organization_id = CAST($2 AS TEXT)"));
+        assert!(!campaign_catalog.contains("SPECIFIED_ORGANIZATIONS"));
+
+        let user_coupons = section_until(
+            source,
+            "pub async fn list_promotion_user_coupons(",
+            "pub async fn list_promotion_offer_catalog(",
+        );
+        assert!(user_coupons.contains("c.organization_id = CAST($2 AS TEXT)"));
+        assert!(!user_coupons.contains("SPECIFIED_ORGANIZATIONS"));
+    }
+
+    #[test]
+    fn owner_inclusive_keys_migration_covers_every_promotion_business_key() {
+        let migration = include_str!(
+            "../../../database/migrations/postgres/0013_owner_inclusive_keys.up.sql"
+        );
+        let baseline =
+            include_str!("../../../database/ddl/baseline/postgres/0001_promotion_baseline.sql");
+        assert!(baseline.contains("migrations/postgres/0013_owner_inclusive_keys.up.sql"));
+        for constraint in [
+            "uk_promotion_campaign_no",
+            "uk_promotion_offer_no",
+            "uk_promotion_offer_version_unique",
+            "uk_promotion_coupon_stock_no",
+            "uk_promotion_code_batch_no",
+            "uk_promotion_code_batch_idempotency",
+            "uk_promotion_code_no",
+            "uk_promotion_code_value",
+            "uk_promotion_code_hash",
+            "uk_promotion_user_coupon_no",
+            "uk_promotion_user_coupon_code",
+            "uk_promotion_user_coupon_idempotency",
+            "uk_promotion_distribution_task_no",
+            "uk_promotion_distribution_task_idempotency",
+            "uk_promotion_distribution_record_target",
+            "uk_promotion_coupon_ledger_entry_idempotency",
+            "uk_promotion_discount_application_no",
+            "uk_promotion_discount_application_idempotency",
+            "uk_promotion_member_card_no",
+            "uk_promotion_member_card_coupon",
+            "uk_promotion_member_card_consumption_idempotency",
+            "uk_pba_no",
+            "uk_pba_stock",
+            "uk_pble_idem",
+        ] {
+            let needle = format!("ADD CONSTRAINT {constraint}");
+            let start = migration
+                .find(&needle)
+                .unwrap_or_else(|| panic!("migration is missing {constraint}"));
+            let rest = &migration[start..];
+            let statement = &rest[..rest.find(';').expect("constraint statement")];
+            assert!(
+                statement.contains("(tenant_id, organization_id"),
+                "{constraint} must include organization_id: {statement}"
+            );
+        }
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use axum::extract::{Extension, Path, Query, State};
+﻿use axum::extract::{Extension, Path, Query, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::routing::{get, post};
@@ -725,7 +725,7 @@ async fn fetch_promotion_offers(
     let ctx = request_context.as_ref().map(|ext| &ext.0);
     let subject = match catalog_runtime_subject(ctx) {
         Ok(subject) => subject,
-        Err(message) => return crate::api_response::internal_error(ctx, message),
+        Err(message) => return crate::api_response::map_service_error(ctx, sdkwork_contract_service::CommerceServiceError::storage(message)),
     };
     let query = match PromotionOfferCatalogQuery::new(
         &subject.tenant_id,
@@ -758,7 +758,7 @@ async fn retrieve_promotion_offer(
     let ctx = request_context.as_ref().map(|ext| &ext.0);
     let subject = match catalog_runtime_subject(ctx) {
         Ok(subject) => subject,
-        Err(message) => return crate::api_response::internal_error(ctx, message),
+        Err(message) => return crate::api_response::map_service_error(ctx, sdkwork_contract_service::CommerceServiceError::storage(message)),
     };
     let query = match PromotionOfferCatalogQuery::new(
         &subject.tenant_id,
@@ -782,7 +782,7 @@ async fn retrieve_promotion_offer(
 /// signed in yet, so the campaign and its coupon terms must be readable
 /// anonymously. When credentials *are* presented, each coupon additionally
 /// reports whether the caller already holds it (`claimed`), which lets the page
-/// render "已领取" instead of offering a claim the API would reject.
+/// render "宸查鍙? instead of offering a claim the API would reject.
 async fn retrieve_promotion_campaign(
     State(state): State<AppPromotionState>,
     request_context: Option<Extension<WebRequestContext>>,
@@ -791,7 +791,7 @@ async fn retrieve_promotion_campaign(
     let ctx = request_context.as_ref().map(|ext| &ext.0);
     let subject = match catalog_runtime_subject(ctx) {
         Ok(subject) => subject,
-        Err(message) => return crate::api_response::internal_error(ctx, message),
+        Err(message) => return crate::api_response::map_service_error(ctx, sdkwork_contract_service::CommerceServiceError::storage(message)),
     };
     let viewer_user_id = if subject.user_id.trim().is_empty() {
         None
