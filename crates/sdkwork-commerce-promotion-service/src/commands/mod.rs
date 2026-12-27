@@ -1,4 +1,4 @@
-﻿#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClaimPromotionUserCouponCommand {
     pub idempotency_key: String,
     pub offer_id: String,
@@ -232,7 +232,7 @@ impl ReversePromotionCodeRedemptionForOrderCommand {
     }
 }
 
-/// 寮€閫氫細鍛樺崱锛堣闃呮潈鐩婂埜鍏戠幇鏃跺垱寤虹嫭绔嬩細鍛樺崱杞戒綋锛夈€?
+/// 开通会员卡（订阅权益券兑现时创建独立会员卡载体）。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GrantMemberCardCommand {
     pub idempotency_key: String,
@@ -245,7 +245,7 @@ pub struct GrantMemberCardCommand {
     pub daily_quota: i64,
     pub total_quota: i64,
     pub request_no: String,
-    /// 鍙€夋帓鏈熺敓鏁堟椂闂达紙ISO锛夛紱涓虹┖鎴栧凡鍒版椂绔嬪嵆鐢熸晥銆?
+    /// 可选排期生效时间（ISO）；为空或已到时立即生效。
     pub starts_at: Option<String>,
     pub tenant_id: String,
     pub user_coupon_id: String,
@@ -297,7 +297,7 @@ impl GrantMemberCardCommand {
     }
 }
 
-/// 娑堣€椾細鍛樺崱棰濆害锛堟牎楠屾瘡鏃ラ檺棰濅笌鎬婚搴︼紝骞傜瓑锛夈€?
+/// 消耗会员卡额度（校验每日限额与总额度，幂等）。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConsumeMemberCardCommand {
     pub amount: i64,
@@ -371,7 +371,7 @@ mod tests {
             "idem-1",
         )
         .is_ok());
-        // 鎬婚搴﹁秴杩囨瘡鏃ラ搴?脳 澶╂暟
+        // 总额度超过每日额度 × 天数
         assert!(GrantMemberCardCommand::new(
             "tenant-1",
             Some("0"),
@@ -388,7 +388,7 @@ mod tests {
             "idem-1",
         )
         .is_err());
-        // 姣忔棩棰濆害涓?0
+        // 每日额度为 0
         assert!(GrantMemberCardCommand::new(
             "tenant-1",
             Some("0"),

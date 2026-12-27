@@ -1,4 +1,4 @@
-﻿use sdkwork_commerce_promotion_service::{
+use sdkwork_commerce_promotion_service::{
     CodeReissueOutcome, PromotionAdminFuture, PromotionAdminListQuery, PromotionAdminPage,
     PromotionCodeBulkInput, PromotionCodeBulkOutcome,
     PromotionAdminRepositoryPort, PromotionAdminScope, PromotionAdminUserCouponItem,
@@ -1017,8 +1017,8 @@ async fn list_codes(
 /// `promotion_user_coupon` primary key on the same tenant. Without a caller
 /// sort the page is `created_at DESC, id DESC`: the newest application leads
 /// and the id tiebreaker keeps equal timestamps deterministic across pages.
-/// `code_id` is not a column on this table 鈥?the application records the user
-/// coupon, and the coupon records the code that produced it 鈥?so the filter is
+/// `code_id` is not a column on this table — the application records the user
+/// coupon, and the coupon records the code that produced it — so the filter is
 /// expressed as an equality on the joined coupon, not as a second denormalized
 /// column. Tenant/organization scoping keeps the platform sentinel semantics of
 /// every other admin list (`organization_id = '0'`).

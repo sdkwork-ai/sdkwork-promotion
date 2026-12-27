@@ -1,4 +1,4 @@
-﻿use sdkwork_commerce_promotion_service::{
+use sdkwork_commerce_promotion_service::{
     PromotionCouponBenefit, PromotionOrderCouponBenefit, PromotionSubscriptionPeriod,
 };
 use sdkwork_contract_service::CommerceServiceError;
@@ -46,7 +46,7 @@ pub(crate) fn parse_order_coupon_benefit(
                     "Token Bank coupon targetAsset must be token_bank",
                 ));
             }
-            // 璧犻€侀搴﹀湪璁㈠崟渚у悎骞朵负鎬诲彂鏀鹃搴︼紙legacy 鏁版嵁鏃?bonusAmount 鏃舵寜 0 澶勭悊锛?
+            // 赠送额度在订单侧合并为总发放额度（legacy 数据无 bonusAmount 时按 0 处理）
             let bonus_points = non_negative_integer(benefit, "bonusAmount")?;
             let grant_points = grant_units.checked_add(bonus_points).ok_or_else(|| {
                 CommerceServiceError::validation(
@@ -227,7 +227,7 @@ fn legacy_token_bank_benefit(
 ) -> Result<PromotionOrderCouponBenefit, CommerceServiceError> {
     // Legacy rules encode the amount in currency; `legacy_coupon_credit_units`
     // converts it to whole points, then the account boundary applies the
-    // point 鈫?micro-point scale.
+    // point → micro-point scale.
     let grant_points = legacy_coupon_credit_units(discount_value)?;
     PromotionOrderCouponBenefit::new(
         token_bank_grant_micros(grant_points)?,
@@ -306,7 +306,7 @@ fn optional_positive_integer(value: &Value, field: &str) -> Result<i64, Commerce
     }
 }
 
-fn non_negative_integer(value: &Value, field: &str) -> Result<i64, CommerceServiceError> {    // 鍙€夊瓧娈碉紙濡?bonusAmount锛夛細缂哄け瑙嗕负 0锛屼繚鎸佷笌鏃ф暟鎹吋瀹?
+fn non_negative_integer(value: &Value, field: &str) -> Result<i64, CommerceServiceError> {    // 可选字段（如 bonusAmount）：缺失视为 0，保持与旧数据兼容
     let Some(raw) = value.get(field) else {
         return Ok(0);
     };
@@ -459,7 +459,7 @@ mod tests {
 
     #[test]
     fn admin_parser_accepts_legacy_subscription_rule_with_package_fields() {
-        // 瀛橀噺璁㈤槄鍒歌鍒欏惈濂楅瀛楁锛坧roductId/skuId/packageId锛夛紝鏂版ā鍨嬭В鏋愭椂蹇界暐
+        // 存量订阅券规则含套餐字段（productId/skuId/packageId），新模型解析时忽略
         let rule = r#"{"couponBenefit":{"kind":"subscription","productId":"membership","skuId":"sku-pro-month","packageId":"1002","period":"month","durationDays":30,"dailyQuota":"1000","totalQuota":"30000"}}"#;
         let benefit = parse_admin_coupon_benefit(Some(rule))
             .expect("legacy subscription benefit")

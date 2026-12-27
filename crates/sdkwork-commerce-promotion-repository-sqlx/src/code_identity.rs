@@ -1,14 +1,14 @@
-﻿//! Indexed identity of a promotion code at rest.
+//! Indexed identity of a promotion code at rest.
 //!
 //! `promotion_code` still stores the redeemable value in plaintext because the
 //! audited admin reveal/export operations read it. Every *lookup* and every
 //! *uniqueness* decision, however, is made on a derived identity:
 //!
-//! * `code_hash` 鈥?lowercase SHA-256 hex of the UTF-8 bytes of
+//! * `code_hash` — lowercase SHA-256 hex of the UTF-8 bytes of
 //!   `UPPER(TRIM(code))`, 64 characters. Indexed by `uk_promotion_code_hash`
 //!   `(tenant_id, code_hash)`, so it is also the case-insensitive uniqueness
 //!   guarantee.
-//! * `code_last4` 鈥?the last four characters of the trimmed code, the only
+//! * `code_last4` — the last four characters of the trimmed code, the only
 //!   non-secret fragment the admin list needs beyond the existing mask.
 //!
 //! The PostgreSQL side derives the very same hash with the expression pinned by
@@ -178,7 +178,7 @@ mod tests {
         let baseline =
             include_str!("../../../database/ddl/baseline/postgres/0001_promotion_baseline.sql");
         for sql in [baseline] {
-            // The backfill lives inside a `DO $$ 鈥?EXECUTE format(鈥?` block so
+            // The backfill lives inside a `DO $$ … EXECUTE format(…)` block so
             // the same migration runs on PostgreSQL 18 (builtin sha256) and on
             // older servers that only ship pgcrypto's digest(). String literals
             // inside that block double their single quotes, so compare against a

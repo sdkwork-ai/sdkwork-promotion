@@ -1,4 +1,4 @@
-﻿//! Evidence ledger for promotion-code redemption attempts.
+//! Evidence ledger for promotion-code redemption attempts.
 //!
 //! Every redemption attempt is written to `promotion_code_redemption_attempt`,
 //! whether it succeeded or failed, so support can answer "why was this code
@@ -242,7 +242,7 @@ pub(crate) async fn insert_redemption_attempt_in_tx(
 /// been dropped, so this row survives the rollback.
 ///
 /// A write failure must never replace the business rejection the client is about
-/// to receive, so the error is logged and swallowed 鈥?the original
+/// to receive, so the error is logged and swallowed — the original
 /// `CommerceServiceError` still travels back to the caller unchanged.
 pub(crate) async fn record_redemption_failure_attempt(
     pool: &PgPool,
@@ -413,7 +413,7 @@ mod tests {
             PromotionCodeRedemptionFailure::BenefitInvalid.ledger_code()
         );
 
-        // Everything else 鈥?storage faults, locks, unknown states 鈥?is internal.
+        // Everything else — storage faults, locks, unknown states — is internal.
         for error in [
             CommerceServiceError::storage("failed to load promotion code: connection reset"),
             CommerceServiceError::locked("row is locked"),
@@ -521,7 +521,7 @@ mod tests {
         let short = "promotion code is invalid or unavailable";
         assert_eq!(failure_detail(short), short);
 
-        let long = "閿?.repeat(600);
+        let long = "错".repeat(600);
         let truncated = failure_detail(&long);
         assert_eq!(truncated.chars().count(), 512);
         // 512 characters, 1536 bytes: the column counts characters, so a byte

@@ -1,4 +1,4 @@
-﻿use sdkwork_contract_service::{CommerceMoney, CommerceServiceError, PromotionCouponStatus};
+use sdkwork_contract_service::{CommerceMoney, CommerceServiceError, PromotionCouponStatus};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PromotionDiscount {
@@ -237,20 +237,20 @@ pub struct PromotionCodeRedemptionOutcome {
     pub amount: CommerceMoney,
     pub credited_points: i64,
     pub balance: i64,
-    /// 鍏戠幇鐨勬潈鐩婄被鍨嬶紙token_bank_credit/points_credit/cash_credit/subscription锛夈€?
+    /// 兑现的权益类型（token_bank_credit/points_credit/cash_credit/subscription）。
     pub benefit_kind: Option<String>,
-    /// 鍏ヨ处閲戦锛堟渶灏忓崟浣嶅瓧绗︿覆锛涗細鍛樺崱鍦烘櫙涓虹┖锛夈€?
+    /// 入账金额（最小单位字符串；会员卡场景为空）。
     pub credited_amount: Option<String>,
-    /// 鍏ヨ处璧勪骇绫诲瀷锛坱oken_bank/points/cash锛涗細鍛樺崱鍦烘櫙涓虹┖锛夈€?
+    /// 入账资产类型（token_bank/points/cash；会员卡场景为空）。
     pub asset_type: Option<String>,
     pub member_card_id: Option<String>,
     pub member_card_no: Option<String>,
-    /// 鍏戞崲鐢熸垚鐨勭敤鎴峰埜 ID 涓庡埜鐮併€?
+    /// 兑换生成的用户券 ID 与券码。
     pub user_coupon_id: String,
     pub coupon_code: String,
 }
 
-/// 鍏戞崲鐮侀瑙堢粨鏋滐細涓嶈惤搴撱€佷笉娑堣€楀簱瀛橈紝灞曠ず鍙緱鏉冪泭銆?
+/// 兑换码预览结果：不落库、不消耗库存，展示可得权益。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PromotionCodeRedemptionPreview {
     pub benefit_kind: Option<String>,
@@ -263,7 +263,7 @@ pub struct PromotionCodeRedemptionPreview {
     pub expires_at: Option<String>,
 }
 
-/// 浼氬憳鍗★紙璁㈤槄鏉冪泭鍒稿厬鐜扮殑鐙珛杞戒綋锛夛細鎵胯浇姣忔棩浣跨敤闄愰涓庢€婚搴︺€?
+/// 会员卡（订阅权益券兑现的独立载体）：承载每日使用限额与总额度。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PromotionMemberCard {
     pub id: String,
@@ -284,7 +284,7 @@ pub struct PromotionMemberCard {
     pub updated_at: String,
 }
 
-/// 浼氬憳鍗￠搴︽秷鑰楁祦姘淬€?
+/// 会员卡额度消耗流水。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PromotionMemberCardConsumption {
     pub id: String,
@@ -297,7 +297,7 @@ pub struct PromotionMemberCardConsumption {
     pub occurred_at: String,
 }
 
-/// 浼氬憳鍗￠搴︽秷鑰楃粨鏋溿€?
+/// 会员卡额度消耗结果。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MemberCardConsumptionOutcome {
     pub accepted: bool,
@@ -686,7 +686,7 @@ impl PromotionOrderCouponBenefit {
         total_quota: i64,
         replayed: bool,
     ) -> Result<Self, CommerceServiceError> {
-        // 澶嶇敤钀ラ攢鍒歌闃呮潈鐩婄殑棰濆害濂戠害鏍￠獙锛堝懆鏈?鏃堕暱/姣忔棩涓庢€婚搴︼級
+        // 复用营销券订阅权益的额度契约校验（周期/时长/每日与总额度）
         PromotionCouponBenefit::subscription(
             period,
             duration_days,
@@ -975,14 +975,14 @@ impl PromotionCodeRedemptionOutcome {
         })
     }
 
-    /// 闄勫姞鍏戞崲鐢熸垚鐨勫埜鏍囪瘑锛堢敤鎴峰埜 ID 涓庡埜鐮侊級銆?
+    /// 附加兑换生成的券标识（用户券 ID 与券码）。
     pub fn with_coupon(mut self, user_coupon_id: String, coupon_code: String) -> Self {
         self.user_coupon_id = user_coupon_id;
         self.coupon_code = coupon_code;
         self
     }
 
-    /// 闄勫姞鏉冪泭鍏戠幇淇℃伅锛堟寜鏉冪泭绫诲瀷鍒嗗彂鐨勫叆璐︾粨鏋滐級銆?
+    /// 附加权益兑现信息（按权益类型分发的入账结果）。
     #[allow(clippy::too_many_arguments)]
     pub fn with_benefit_credit(
         mut self,

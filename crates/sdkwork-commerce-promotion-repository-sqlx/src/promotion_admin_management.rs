@@ -1,4 +1,4 @@
-﻿use chrono::Utc;
+use chrono::Utc;
 use sdkwork_commerce_promotion_service::{
     code_disable_decision, code_reissue_decision, finalize_code_export, release_decision,
     settle_decision, user_coupon_void_decision, CodeReissueOutcome, PromotionAdminListQuery,
@@ -256,7 +256,7 @@ pub(crate) async fn delete_offer(
 /// Money-unit rule for this change: `promotion_coupon_stock.budget_amount_minor`
 /// and every `promotion_budget_account` / `promotion_budget_ledger_entry` amount
 /// is an integer minor unit (`*_minor BIGINT`). The request already carries minor
-/// units, so this boundary stores the value as given 鈥?no float and no division
+/// units, so this boundary stores the value as given — no float and no division
 /// by 100. Legacy decimal-major strings live only on
 /// `promotion_offer_version.discount_value` / `minimum_amount` and are converted
 /// with `money_cents` at the point where an application amount is derived.
@@ -548,8 +548,9 @@ async fn insert_offer_version_postgres(
     Ok(())
 }
 
-/// 浠庢潈鐩婇鍩熺被鍨嬫彁鍙栫粨鏋勫寲鍒楀€硷紙benefit_kind, grant_amount, bonus_amount, grant_points,
-/// period, duration_days, daily_quota, total_quota锛夛紝涓?rule_json 鍙屽啓淇濇寔涓€鑷淬€?#[allow(clippy::type_complexity)]
+/// 从权益领域类型提取结构化列值（benefit_kind, grant_amount, bonus_amount, grant_points,
+/// period, duration_days, daily_quota, total_quota），与 rule_json 双写保持一致。
+#[allow(clippy::type_complexity)]
 fn benefit_column_values(
     benefit: Option<&PromotionCouponBenefit>,
 ) -> (
@@ -1662,7 +1663,7 @@ pub(crate) async fn void_user_coupon(
 /// promotion shapes normalize to `YYYY-MM-DDTHH:MM:SS.sssZ`), and the "later than
 /// now" decision is taken by the database, never by the Rust clock:
 /// `($new)::timestamptz > CURRENT_TIMESTAMP`. A coupon without a previous
-/// `expires_at` is allowed 鈥?extending re-arms it with a bound.
+/// `expires_at` is allowed — extending re-arms it with a bound.
 ///
 /// `user_coupons.extend` carries the old and new expiry in `detail_json`, and is
 /// written before the mutation in the same transaction.
@@ -1767,8 +1768,8 @@ pub(crate) async fn extend_user_coupon(
 /// `code_type`, validity window, and `max_claims`.
 ///
 /// Ordering inside the single transaction: read + guard, then the `codes.reissue`
-/// evidence row, then the disable, then the insert. Any failure 鈥?including an
-/// explicit code colliding on `uk_promotion_code_hash` 鈥?rolls the whole
+/// evidence row, then the disable, then the insert. Any failure — including an
+/// explicit code colliding on `uk_promotion_code_hash` — rolls the whole
 /// replacement back, so neither half can commit alone and no evidence row
 /// survives a mutation that did not happen.
 ///
@@ -3520,7 +3521,7 @@ mod tests {
             );
         }
 
-        // Settle moves reserved鈫抲sed, release reserved鈫抋vailable; both through
+        // Settle moves reserved→used, release reserved→available; both through
         // the same guarded transfer helper and ledger writer.
         for marker in [
             "pub(crate) async fn settle_discount_application",

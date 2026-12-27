@@ -1,4 +1,4 @@
-﻿//! Reversal of the coupon-code redemption one order consumed.
+//! Reversal of the coupon-code redemption one order consumed.
 //!
 //! The order refund workflow owns the refund decision; promotion owns the
 //! coupon evidence. [`PostgresCommercePromotionStore::reverse_promotion_code_redemption_for_order`]
@@ -9,7 +9,7 @@
 //!    `order_id` identity the redemption persisted on the attempt row and on the
 //!    coupon's `request_no`);
 //! 2. the append-only `promotion_coupon_ledger_entry` debit the redemption wrote,
-//!    by appending its exact opposite 鈥?never more than was granted;
+//!    by appending its exact opposite — never more than was granted;
 //! 3. the stock/code counters the redemption consumed, only for a code that
 //!    consumed a stock/code slot at redemption time (a coupon already claimed
 //!    consumed its slot at claim time and therefore only returns to the wallet);
@@ -1261,7 +1261,7 @@ mod tests {
             "order coupon redemption reversed"
         );
         assert_eq!(reversal_void_reason(Some("refunded")), "refunded");
-        let long = "閿?.repeat(600);
+        let long = "错".repeat(600);
         let truncated = reversal_void_reason(Some(&long));
         assert_eq!(truncated.chars().count(), REVERSAL_VOID_REASON_MAX_CHARS);
         assert_eq!(truncated.len(), REVERSAL_VOID_REASON_MAX_CHARS * 3);
