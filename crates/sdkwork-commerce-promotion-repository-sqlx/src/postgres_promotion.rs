@@ -6246,7 +6246,8 @@ mod tests {
             "/// True when this subject already holds a redeemed coupon",
         );
         assert!(guard.contains("ensure_redemption_allowed"));
-        assert!(!source.contains("offer_visible_to_organization_sql"));
+        let removed_predicate = ["offer_visible_", "to_organization_sql"].concat();
+        assert!(!source.contains(removed_predicate.as_str()));
     }
 
     #[test]
@@ -6523,19 +6524,20 @@ mod tests {
     #[test]
     fn promotion_sources_never_use_optional_organization_sentinel_predicates() {
         let source = include_str!("postgres_promotion.rs");
+        let production = &source[..source.find("#[cfg(test)]").unwrap_or(source.len())];
         for forbidden in [
             ["organization_", "binding("].concat(),
             ["organization_id = '0' AND ", "$"].concat(),
             ["OR (organization_id = '0' AND ", "$"].concat(),
-            ["organization_id.as_deref()"].concat(),
+            ["organization_id.", "as_deref()"].concat(),
         ] {
             assert!(
-                !source.contains(forbidden.as_str()),
+                !production.contains(forbidden.as_str()),
                 "optional organization sentinel predicate came back: {forbidden}"
             );
         }
-        assert!(source.contains("AND c.organization_id = CAST($2 AS TEXT)"));
-        assert!(source.contains("AND o.organization_id = CAST($2 AS TEXT)"));
+        assert!(production.contains("AND c.organization_id = CAST($2 AS TEXT)"));
+        assert!(production.contains("AND o.organization_id = CAST($2 AS TEXT)"));
         for (name, peer) in [
             ("promotion_admin.rs", include_str!("promotion_admin.rs")),
             (
@@ -6645,9 +6647,10 @@ mod tests {
     #[test]
     fn inserts_never_bind_a_null_organization() {
         let source = include_str!("postgres_promotion.rs");
+        let production = &source[..source.find("#[cfg(test)]").unwrap_or(source.len())];
         let command_bind = [".bind(command.", "organization_id.as_deref())"].concat();
-        let subject_bind = [".bind(subject.", "organization_id)"].concat();
-        for chunk in source.split("INSERT INTO ").skip(1) {
+        let subject_bind = [".bind(subject.", "organization_id.as_deref())"].concat();
+        for chunk in production.split("INSERT INTO ").skip(1) {
             // Each INSERT statement plus its bind chain ends at `.execute(`.
             let statement = chunk.split(".execute(").next().unwrap_or(chunk);
             assert!(
@@ -6661,7 +6664,7 @@ mod tests {
         }
         // Every INSERT in this repository file carries organization_id
         // explicitly in its column list.
-        for chunk in source.split("INSERT INTO ").skip(1) {
+        for chunk in production.split("INSERT INTO ").skip(1) {
             let statement = chunk.split(".execute(").next().unwrap_or(chunk);
             let open = statement.find('(').expect("INSERT column list must open");
             let close = statement[open..]
@@ -6820,7 +6823,7 @@ mod tests {
 
     #[test]
     fn member_card_consumption_checks_the_guarded_update() {
-        // `total_used + $3 <= total_quota` is an UPDATE predicate, so the only
+        // `total_used + $4 <= total_quota` is an UPDATE predicate, so the only
         // signal that the guard rejected the debit is `rows_affected()`.
         let source = include_str!("postgres_promotion.rs");
         let start = source
@@ -6828,7 +6831,7 @@ mod tests {
             .expect("member card consumption");
         let rest = &source[start..];
         let body = &rest[..rest.find("\n    pub async fn ").unwrap_or(rest.len())];
-        assert!(body.contains("total_used + $3 <= total_quota"));
+        assert!(body.contains("total_used + $4 <= total_quota"));
         assert!(body.contains("card_update.rows_affected() != 1"));
     }
 
@@ -7082,9 +7085,9 @@ mod tests {
             "async fn ensure_points_account(",
         );
         assert!(helper.contains("FROM promotion_user_coupon"));
-        assert!(helper.contains("AND code_id = $4"));
+        assert!(helper.contains("AND code_id = $5"));
         assert!(helper.contains("LOWER(COALESCE(status, '')) = 'redeemed'"));
-        assert!(helper.contains("subject_id = CAST($3 AS TEXT)"));
+        assert!(helper.contains("subject_id = CAST($4 AS TEXT)"));
     }
 
     #[test]
@@ -7238,7 +7241,7 @@ mod tests {
         // scoping are unchanged.
         assert!(loader.contains("'draft', 'pending', 'pending_payment', 'unpaid', 'wait_pay'"));
         assert!(loader.contains("o.organization_id = CAST($2 AS TEXT)"));
-        assert!(loader.contains("o.owner_user_id = CAST($5 AS TEXT)"));
+        assert!(loader.contains("o.owner_user_id = CAST($4 AS TEXT)"));
         // A breakdown whose currency disagrees with the order is a conflict.
         assert!(loader.contains("b.currency_code"));
         assert!(loader.contains(
