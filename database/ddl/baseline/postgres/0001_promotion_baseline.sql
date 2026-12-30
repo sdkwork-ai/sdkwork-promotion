@@ -360,7 +360,7 @@ CREATE INDEX IF NOT EXISTS idx_promotion_discount_application_owner_status
 CREATE INDEX IF NOT EXISTS idx_promotion_discount_application_order
     ON promotion_discount_application (tenant_id, order_id, status);
 
--- folded migration: migrations/postgres/0002_marketing_admin.up.sql
+-- baseline legacy block: migrations/postgres/0002_marketing_admin.up.sql
 -- sdkwork:migration
 -- id: 0002_marketing_admin
 -- engine: postgres
@@ -388,7 +388,7 @@ CREATE INDEX IF NOT EXISTS idx_promotion_distribution_task_stock ON promotion_di
 CREATE INDEX IF NOT EXISTS idx_promotion_distribution_record_task ON promotion_distribution_record (tenant_id, task_id, status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_promotion_distribution_record_owner ON promotion_distribution_record (tenant_id, owner_user_id, created_at DESC);
 
--- folded migration: migrations/postgres/0003_coupon_code_issue_mode.up.sql
+-- baseline legacy block: migrations/postgres/0003_coupon_code_issue_mode.up.sql
 -- sdkwork:migration
 -- id: 0003_coupon_code_issue_mode
 -- engine: postgres
@@ -399,7 +399,7 @@ CREATE INDEX IF NOT EXISTS idx_promotion_distribution_record_owner ON promotion_
 
 ALTER TABLE promotion_coupon_stock ADD COLUMN IF NOT EXISTS code_issue_mode VARCHAR(16) NOT NULL DEFAULT 'REALTIME';
 
--- folded migration: migrations/postgres/0004_member_card.up.sql
+-- baseline legacy block: migrations/postgres/0004_member_card.up.sql
 -- sdkwork:migration
 -- id: 0004_member_card
 -- engine: postgres
@@ -459,7 +459,7 @@ CREATE TABLE IF NOT EXISTS promotion_member_card_consumption (
 CREATE INDEX IF NOT EXISTS idx_promotion_member_card_owner ON promotion_member_card (tenant_id, organization_id, owner_user_id, status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_promotion_member_card_consumption_card ON promotion_member_card_consumption (tenant_id, card_id, occurred_at DESC);
 
--- folded migration: migrations/postgres/0005_enum_normalization_and_benefit_columns.up.sql
+-- baseline legacy block: migrations/postgres/0005_enum_normalization_and_benefit_columns.up.sql
 -- sdkwork:migration
 -- id: 0005_enum_normalization_and_benefit_columns
 -- engine: postgres
