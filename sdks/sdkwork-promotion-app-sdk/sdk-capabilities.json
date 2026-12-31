@@ -1,0 +1,298 @@
+{
+  "schemaVersion": 1,
+  "kind": "sdkwork.sdk.capabilities",
+  "templateVersion": "1",
+  "sourceFingerprint": "sha256:4b40f15d62b9b598701ed1cf70bdb3e7b51cca9f36d2ec3269032f2469daaedb",
+  "generatedBy": "sdkwork-specs/tools/sync-sdk-docs.mjs",
+  "sdkFamily": "sdkwork-promotion-app-sdk",
+  "sdkName": "sdkwork-promotion-app-sdk",
+  "title": "SDKWork Promotion App API SDK",
+  "sdkOwner": "sdkwork-promotion",
+  "apiAuthority": "sdkwork-promotion-app-api",
+  "apiPrefix": "/app/v3/api",
+  "surface": "app-api",
+  "protocol": "http-openapi",
+  "authModes": [
+    "dual-token",
+    "dual-token-or-anonymous"
+  ],
+  "primaryClient": null,
+  "packageName": "@sdkwork/promotion-app-sdk",
+  "languages": [
+    {
+      "language": "typescript",
+      "packageName": "@sdkwork/promotion-app-sdk",
+      "transportPackageName": "sdkwork-promotion-app-sdk-generated-typescript",
+      "workspace": "sdkwork-promotion-app-sdk-typescript",
+      "generatedOutput": "sdkwork-promotion-app-sdk-typescript/generated/server-openapi",
+      "generatedReadme": "sdkwork-promotion-app-sdk-typescript/generated/server-openapi/README.md",
+      "install": "npm install @sdkwork/promotion-app-sdk",
+      "status": "materialized",
+      "version": "0.1.0"
+    }
+  ],
+  "resources": [
+    {
+      "name": "promotions.campaigns",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "campaigns.retrieve",
+          "callPath": "promotions.campaigns.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/promotions/campaigns/{campaignId}",
+          "auth": "dual-token-or-anonymous",
+          "summary": "Retrieve"
+        }
+      ]
+    },
+    {
+      "name": "promotions.codes.redemptions",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "codes.redemptions.create",
+          "callPath": "promotions.codes.redemptions.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/promotions/codes/redemptions",
+          "auth": "dual-token",
+          "summary": "Create"
+        },
+        {
+          "operationId": "codes.redemptions.preview",
+          "callPath": "promotions.codes.redemptions.preview",
+          "action": "preview",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/promotions/codes/redemptions/preview",
+          "auth": "dual-token",
+          "summary": "Preview promotion code redemption without consuming stock or recording."
+        }
+      ]
+    },
+    {
+      "name": "promotions.discountApplications",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "discountApplications.create",
+          "callPath": "promotions.discountApplications.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/promotions/discount_applications",
+          "auth": "dual-token",
+          "summary": "Create"
+        },
+        {
+          "operationId": "discountApplications.rollback",
+          "callPath": "promotions.discountApplications.rollback",
+          "action": "rollback",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/promotions/discount_applications/{applicationId}/rollback",
+          "auth": "dual-token",
+          "summary": "Rollback"
+        }
+      ]
+    },
+    {
+      "name": "promotions.discountApplications.releases",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "discountApplications.releases.create",
+          "callPath": "promotions.discountApplications.releases.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/promotions/discount_applications/{applicationId}/releases",
+          "auth": "dual-token",
+          "summary": "Release"
+        }
+      ]
+    },
+    {
+      "name": "promotions.discountApplications.reversals",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "discountApplications.reversals.create",
+          "callPath": "promotions.discountApplications.reversals.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/promotions/discount_applications/reversals",
+          "auth": "dual-token",
+          "summary": "Create"
+        }
+      ]
+    },
+    {
+      "name": "promotions.discountApplications.settlements",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "discountApplications.settlements.create",
+          "callPath": "promotions.discountApplications.settlements.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/promotions/discount_applications/{applicationId}/settlements",
+          "auth": "dual-token",
+          "summary": "Settle"
+        }
+      ]
+    },
+    {
+      "name": "promotions.memberCards",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "memberCards.list",
+          "callPath": "promotions.memberCards.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/promotions/member_cards",
+          "auth": "dual-token",
+          "summary": "Member card operation."
+        },
+        {
+          "operationId": "memberCards.retrieve",
+          "callPath": "promotions.memberCards.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/promotions/member_cards/{cardId}",
+          "auth": "dual-token",
+          "summary": "Member card operation."
+        }
+      ]
+    },
+    {
+      "name": "promotions.memberCards.consumptions",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "memberCards.consumptions.create",
+          "callPath": "promotions.memberCards.consumptions.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/promotions/member_cards/{cardId}/consumptions",
+          "auth": "dual-token",
+          "summary": "Member card operation."
+        }
+      ]
+    },
+    {
+      "name": "promotions.offers",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "offers.list",
+          "callPath": "promotions.offers.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/promotions/offers",
+          "auth": "dual-token-or-anonymous",
+          "summary": "List"
+        },
+        {
+          "operationId": "offers.retrieve",
+          "callPath": "promotions.offers.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/promotions/offers/{offerId}",
+          "auth": "dual-token-or-anonymous",
+          "summary": "Retrieve"
+        }
+      ]
+    },
+    {
+      "name": "promotions.userCoupons",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "userCoupons.list",
+          "callPath": "promotions.userCoupons.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/promotions/user_coupons",
+          "auth": "dual-token",
+          "summary": "List"
+        },
+        {
+          "operationId": "userCoupons.retrieve",
+          "callPath": "promotions.userCoupons.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/promotions/user_coupons/{userCouponId}",
+          "auth": "dual-token",
+          "summary": "Retrieve"
+        }
+      ]
+    },
+    {
+      "name": "promotions.userCoupons.claims",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "userCoupons.claims.create",
+          "callPath": "promotions.userCoupons.claims.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/app/v3/api/promotions/user_coupon_claims",
+          "auth": "dual-token",
+          "summary": "Create"
+        }
+      ]
+    },
+    {
+      "name": "promotions.userCoupons.wallet",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "userCoupons.wallet.list",
+          "callPath": "promotions.userCoupons.wallet.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/promotions/user_coupons/wallet",
+          "auth": "dual-token",
+          "summary": "List"
+        },
+        {
+          "operationId": "userCoupons.wallet.retrieve",
+          "callPath": "promotions.userCoupons.wallet.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/app/v3/api/promotions/user_coupons/wallet/{userCouponId}",
+          "auth": "dual-token",
+          "summary": "Retrieve"
+        }
+      ]
+    }
+  ],
+  "dependencies": [],
+  "docs": {
+    "readme": "README.md",
+    "agents": "AGENTS.md",
+    "capabilities": "sdk-capabilities.json",
+    "skill": "skills/promotion-app-sdk-integration/SKILL.md",
+    "repoIndex": "sdks/README.md",
+    "generatedReadmes": [
+      "sdkwork-promotion-app-sdk-typescript/generated/server-openapi/README.md"
+    ]
+  },
+  "regenerate": {
+    "generate": null,
+    "syncDocs": "node ../sdkwork-specs/tools/sync-sdk-docs.mjs --repo .",
+    "checkDocs": "node ../sdkwork-specs/tools/check-sdk-docs-standard.mjs --repo .",
+    "verify": []
+  },
+  "constraints": [
+    "no-raw-http-for-missing-methods",
+    "no-generated-output-edits",
+    "no-local-dto-forks",
+    "no-manual-auth-headers",
+    "no-tenant-selector-parameters",
+    "no-client-generated-trace-id",
+    "no-dependency-api-regeneration",
+    "no-backend-sdk-outside-backend-admin",
+    "no-hardcoded-credentials"
+  ]
+}

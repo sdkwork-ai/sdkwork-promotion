@@ -1,0 +1,522 @@
+{
+  "schemaVersion": 1,
+  "kind": "sdkwork.sdk.capabilities",
+  "templateVersion": "1",
+  "sourceFingerprint": "sha256:78fc55934688c635ddacdf54c171a5eb064f36eed583e5f1a73b6952cee5945c",
+  "generatedBy": "sdkwork-specs/tools/sync-sdk-docs.mjs",
+  "sdkFamily": "sdkwork-promotion-backend-sdk",
+  "sdkName": "sdkwork-promotion-backend-sdk",
+  "title": "SDKWork Promotion Backend API SDK",
+  "sdkOwner": "sdkwork-promotion",
+  "apiAuthority": "sdkwork-promotion-backend-api",
+  "apiPrefix": "/backend/v3/api",
+  "surface": "backend-api",
+  "protocol": "http-openapi",
+  "authModes": [
+    "dual-token"
+  ],
+  "primaryClient": null,
+  "packageName": "@sdkwork/promotion-backend-sdk",
+  "languages": [
+    {
+      "language": "typescript",
+      "packageName": "@sdkwork/promotion-backend-sdk",
+      "transportPackageName": "sdkwork-promotion-backend-sdk-generated-typescript",
+      "workspace": "sdkwork-promotion-backend-sdk-typescript",
+      "generatedOutput": "sdkwork-promotion-backend-sdk-typescript/generated/server-openapi",
+      "generatedReadme": "sdkwork-promotion-backend-sdk-typescript/generated/server-openapi/README.md",
+      "install": "npm install @sdkwork/promotion-backend-sdk",
+      "status": "materialized",
+      "version": "0.1.0"
+    }
+  ],
+  "resources": [
+    {
+      "name": "promotions.campaigns",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "campaigns.list",
+          "callPath": "promotions.campaigns.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/promotions/campaigns",
+          "auth": "dual-token",
+          "summary": "campaigns.list"
+        },
+        {
+          "operationId": "campaigns.create",
+          "callPath": "promotions.campaigns.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/promotions/campaigns",
+          "auth": "dual-token",
+          "summary": "campaigns.create"
+        },
+        {
+          "operationId": "campaigns.retrieve",
+          "callPath": "promotions.campaigns.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/promotions/campaigns/{campaignId}",
+          "auth": "dual-token",
+          "summary": "campaigns.retrieve"
+        },
+        {
+          "operationId": "campaigns.update",
+          "callPath": "promotions.campaigns.update",
+          "action": "update",
+          "httpMethod": "PATCH",
+          "path": "/backend/v3/api/promotions/campaigns/{campaignId}",
+          "auth": "dual-token",
+          "summary": "campaigns.update"
+        },
+        {
+          "operationId": "campaigns.delete",
+          "callPath": "promotions.campaigns.delete",
+          "action": "delete",
+          "httpMethod": "DELETE",
+          "path": "/backend/v3/api/promotions/campaigns/{campaignId}",
+          "auth": "dual-token",
+          "summary": "campaigns.delete"
+        }
+      ]
+    },
+    {
+      "name": "promotions.codeBatches",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "codeBatches.list",
+          "callPath": "promotions.codeBatches.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/promotions/code_batches",
+          "auth": "dual-token",
+          "summary": "codeBatches.list"
+        },
+        {
+          "operationId": "codeBatches.create",
+          "callPath": "promotions.codeBatches.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/promotions/code_batches",
+          "auth": "dual-token",
+          "summary": "codeBatches.create"
+        }
+      ]
+    },
+    {
+      "name": "promotions.codeBatches.codeExports",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "codeBatches.codeExports.create",
+          "callPath": "promotions.codeBatches.codeExports.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/promotions/code_batches/{batchId}/code_exports",
+          "auth": "dual-token",
+          "summary": "Export a code batch's promotion codes (audited)"
+        }
+      ]
+    },
+    {
+      "name": "promotions.codeBatches.disables",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "codeBatches.disables.create",
+          "callPath": "promotions.codeBatches.disables.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/promotions/code_batches/{batchId}/disables",
+          "auth": "dual-token",
+          "summary": "Disable a code batch's eligible codes (stop-loss)"
+        }
+      ]
+    },
+    {
+      "name": "promotions.codes",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "codes.list",
+          "callPath": "promotions.codes.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/promotions/codes",
+          "auth": "dual-token",
+          "summary": "Search code pools by code, coupon, batch or status"
+        }
+      ]
+    },
+    {
+      "name": "promotions.codes.bulkDisables",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "codes.bulkDisables.create",
+          "callPath": "promotions.codes.bulkDisables.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/promotions/codes/bulk_disables",
+          "auth": "dual-token",
+          "summary": "Disable a selected set of coupon codes"
+        }
+      ]
+    },
+    {
+      "name": "promotions.codes.disables",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "codes.disables.create",
+          "callPath": "promotions.codes.disables.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/promotions/codes/{codeId}/disables",
+          "auth": "dual-token",
+          "summary": "Disable one promotion code (stop-loss)"
+        }
+      ]
+    },
+    {
+      "name": "promotions.codes.reissues",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "codes.reissues.create",
+          "callPath": "promotions.codes.reissues.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/promotions/codes/{codeId}/reissues",
+          "auth": "dual-token",
+          "summary": "Reissue one unused promotion code (lost/compromised code replacement)"
+        }
+      ]
+    },
+    {
+      "name": "promotions.codes.reveals",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "codes.reveals.create",
+          "callPath": "promotions.codes.reveals.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/promotions/codes/{codeId}/reveals",
+          "auth": "dual-token",
+          "summary": "Reveal one promotion code (audited)"
+        }
+      ]
+    },
+    {
+      "name": "promotions.couponLedgerEntries",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "couponLedgerEntries.list",
+          "callPath": "promotions.couponLedgerEntries.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/promotions/coupon_ledger_entries",
+          "auth": "dual-token",
+          "summary": "couponLedgerEntries.list"
+        }
+      ]
+    },
+    {
+      "name": "promotions.couponStocks",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "couponStocks.list",
+          "callPath": "promotions.couponStocks.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/promotions/coupon_stocks",
+          "auth": "dual-token",
+          "summary": "List coupon stock"
+        },
+        {
+          "operationId": "couponStocks.create",
+          "callPath": "promotions.couponStocks.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/promotions/coupon_stocks",
+          "auth": "dual-token",
+          "summary": "couponStocks.create"
+        }
+      ]
+    },
+    {
+      "name": "promotions.discountApplications",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "discountApplications.list",
+          "callPath": "promotions.discountApplications.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/promotions/discount_applications",
+          "auth": "dual-token",
+          "summary": "List discount applications"
+        }
+      ]
+    },
+    {
+      "name": "promotions.discountApplications.releases",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "discountApplications.releases.create",
+          "callPath": "promotions.discountApplications.releases.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/promotions/discount_applications/{applicationId}/releases",
+          "auth": "dual-token",
+          "summary": "Release one discount application"
+        }
+      ]
+    },
+    {
+      "name": "promotions.discountApplications.settlements",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "discountApplications.settlements.create",
+          "callPath": "promotions.discountApplications.settlements.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/promotions/discount_applications/{applicationId}/settlements",
+          "auth": "dual-token",
+          "summary": "Settle one discount application"
+        }
+      ]
+    },
+    {
+      "name": "promotions.distributionTasks",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "distributionTasks.list",
+          "callPath": "promotions.distributionTasks.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/promotions/distribution_tasks",
+          "auth": "dual-token",
+          "summary": "distributionTasks.list"
+        },
+        {
+          "operationId": "distributionTasks.create",
+          "callPath": "promotions.distributionTasks.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/promotions/distribution_tasks",
+          "auth": "dual-token",
+          "summary": "distributionTasks.create"
+        }
+      ]
+    },
+    {
+      "name": "promotions.offers",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "offers.list",
+          "callPath": "promotions.offers.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/promotions/offers",
+          "auth": "dual-token",
+          "summary": "List promotion offers"
+        },
+        {
+          "operationId": "offers.create",
+          "callPath": "promotions.offers.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/promotions/offers",
+          "auth": "dual-token",
+          "summary": "offers.create"
+        },
+        {
+          "operationId": "offers.retrieve",
+          "callPath": "promotions.offers.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/promotions/offers/{offerId}",
+          "auth": "dual-token",
+          "summary": "offers.retrieve"
+        },
+        {
+          "operationId": "offers.update",
+          "callPath": "promotions.offers.update",
+          "action": "update",
+          "httpMethod": "PATCH",
+          "path": "/backend/v3/api/promotions/offers/{offerId}",
+          "auth": "dual-token",
+          "summary": "offers.update"
+        },
+        {
+          "operationId": "offers.delete",
+          "callPath": "promotions.offers.delete",
+          "action": "delete",
+          "httpMethod": "DELETE",
+          "path": "/backend/v3/api/promotions/offers/{offerId}",
+          "auth": "dual-token",
+          "summary": "offers.delete"
+        }
+      ]
+    },
+    {
+      "name": "promotions.offers.status",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "offers.status.update",
+          "callPath": "promotions.offers.status.update",
+          "action": "update",
+          "httpMethod": "PATCH",
+          "path": "/backend/v3/api/promotions/offers/{offerId}/status",
+          "auth": "dual-token",
+          "summary": "Enable or disable a promotion offer"
+        }
+      ]
+    },
+    {
+      "name": "promotions.overview",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "overview.retrieve",
+          "callPath": "promotions.overview.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/promotions/overview",
+          "auth": "dual-token",
+          "summary": "Retrieve the promotion operations overview"
+        }
+      ]
+    },
+    {
+      "name": "promotions.promotionReports",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "promotionReports.retrieve",
+          "callPath": "promotions.promotionReports.retrieve",
+          "action": "retrieve",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/promotions/reports",
+          "auth": "dual-token",
+          "summary": "Retrieve the coupon-centre operating report for a time window"
+        }
+      ]
+    },
+    {
+      "name": "promotions.redemptionAttempts",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "redemptionAttempts.list",
+          "callPath": "promotions.redemptionAttempts.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/promotions/redemption_attempts",
+          "auth": "dual-token",
+          "summary": "redemptionAttempts.list"
+        }
+      ]
+    },
+    {
+      "name": "promotions.userCoupons",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "userCoupons.list",
+          "callPath": "promotions.userCoupons.list",
+          "action": "list",
+          "httpMethod": "GET",
+          "path": "/backend/v3/api/promotions/user_coupons",
+          "auth": "dual-token",
+          "summary": "userCoupons.list"
+        }
+      ]
+    },
+    {
+      "name": "promotions.userCoupons.extensions",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "userCoupons.extensions.create",
+          "callPath": "promotions.userCoupons.extensions.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/promotions/user_coupons/{userCouponId}/extensions",
+          "auth": "dual-token",
+          "summary": "Extend one wallet coupon's expiry (stop-loss)"
+        }
+      ]
+    },
+    {
+      "name": "promotions.userCoupons.reveals",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "userCoupons.reveals.create",
+          "callPath": "promotions.userCoupons.reveals.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/promotions/user_coupons/{userCouponId}/reveals",
+          "auth": "dual-token",
+          "summary": "Reveal one wallet coupon's code (audited)"
+        }
+      ]
+    },
+    {
+      "name": "promotions.userCoupons.voids",
+      "tag": "promotions",
+      "operations": [
+        {
+          "operationId": "userCoupons.voids.create",
+          "callPath": "promotions.userCoupons.voids.create",
+          "action": "create",
+          "httpMethod": "POST",
+          "path": "/backend/v3/api/promotions/user_coupons/{userCouponId}/voids",
+          "auth": "dual-token",
+          "summary": "Void one wallet coupon (stop-loss)"
+        }
+      ]
+    }
+  ],
+  "dependencies": [],
+  "docs": {
+    "readme": "README.md",
+    "agents": "AGENTS.md",
+    "capabilities": "sdk-capabilities.json",
+    "skill": "skills/promotion-backend-sdk-integration/SKILL.md",
+    "repoIndex": "sdks/README.md",
+    "generatedReadmes": [
+      "sdkwork-promotion-backend-sdk-typescript/generated/server-openapi/README.md"
+    ]
+  },
+  "regenerate": {
+    "generate": null,
+    "syncDocs": "node ../sdkwork-specs/tools/sync-sdk-docs.mjs --repo .",
+    "checkDocs": "node ../sdkwork-specs/tools/check-sdk-docs-standard.mjs --repo .",
+    "verify": []
+  },
+  "constraints": [
+    "no-raw-http-for-missing-methods",
+    "no-generated-output-edits",
+    "no-local-dto-forks",
+    "no-manual-auth-headers",
+    "no-tenant-selector-parameters",
+    "no-client-generated-trace-id",
+    "no-dependency-api-regeneration",
+    "no-backend-sdk-outside-backend-admin",
+    "no-hardcoded-credentials"
+  ]
+}
