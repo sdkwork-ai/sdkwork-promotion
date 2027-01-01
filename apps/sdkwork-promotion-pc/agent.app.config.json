@@ -17,7 +17,7 @@
     "identifiers": {
       "packageName": null,
       "bundleId": null,
-      "desktopAppId": "com.sdkwork.sdkwork.promotion.pc.desktop",
+      "desktopAppId": "com.sdkwork.promotion.pc",
       "containerImage": "registry.sdkwork.com/apps/sdkwork-promotion-pc"
     }
   },
